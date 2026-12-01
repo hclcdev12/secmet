@@ -170,7 +170,7 @@ flowchart TB
 |----|----------|----------------------|
 | **EF-06** | Refuser le disque hébergeant `/`, les disques montés, le swap, les membres de volumes, les médias en lecture seule | Verdict `refused` avec motifs ; helper refuse `ExecutePlan` |
 | **EF-07** | Produire un plan : primaire, replis ordonnés, méthodes écartées avec consigne, dégradation, recommandations de destruction (SMART) | Plan visible dans le dialogue de confirmation et dans le certificat |
-| **EF-08** | Poser des canaris (ChaCha20, seed de session) sur un échantillon avant toute commande firmware et vérifier leur disparition | Un firmware qui acquitte sans effacer fait échouer l'étape |
+| **EF-08** | Poser des canaris (ChaCha20, seed de session) sur un échantillon avant toute commande firmware, les relire avant la commande (0.6.3 : un disque qui ne les enregistre pas fait échouer l'étape, critère `CanaryNotWritten`, disque à détruire) et vérifier leur disparition | Un firmware qui acquitte sans effacer fait échouer l'étape |
 | **EF-09** | Exécuter les plans en parallèle, un job par disque, ouverture `O_EXCL | O_DIRECT` et ré-identification avant écriture | Deux disques effacés simultanément ; nœud recréé entre-temps refusé |
 | **EF-10** | Publier la progression : étape, phase, pourcentage, octets, débit, ETA, annulable | Barre et texte mis à jour ; Stop grisé pendant une commande non annulable |
 | **EF-11** | Annuler entre deux blocs ou deux sondages ; ne jamais interrompre une relecture après succès firmware | Statut ARRÊTÉ ; relecture complète |

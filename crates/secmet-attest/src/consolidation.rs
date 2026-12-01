@@ -109,8 +109,33 @@ fn lot_manifest(dir: &Path) -> Result<Option<PathBuf>, String> {
     find_manifest(&layout::proofs_dir(&layout::lot_root(dir)))
 }
 
-/// Fichiers d'un lot livré, sous-dossiers compris, nommés par leur chemin
-/// relatif (`preuves/SEC-….json`, ou `SEC-….json` à plat).
+/// Taille maximale d'un fichier d'un lot (les PDF d'un gros lot restent
+/// loin en dessous).
+const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+/// Nombre maximal de fichiers d'un lot.
+const MAX_FILES: usize = 20_000;
+/// Taille maximale d'un JSON lu (manifeste, attestation).
+const MAX_JSON_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Lit un JSON d'au plus [`MAX_JSON_BYTES`] : un fichier géant déposé sur
+/// une clé ne doit pas épuiser la mémoire.
+fn read_json_text(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let file = fs::File::open(path)?;
+    let mut text = String::new();
+    file.take(MAX_JSON_BYTES + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_JSON_BYTES {
+        return Err(std::io::Error::other("fichier trop gros"));
+    }
+    Ok(text)
+}
+
+/// Fichiers d'un lot livré, nommés par leur chemin relatif
+/// (`preuves/SEC-….json`, ou `SEC-….json` à plat). Seuls les fichiers
+/// ordinaires de la racine et des dossiers `groupe/`, `certificats/`,
+/// `preuves/` sont pris ; un lien symbolique (ou une jonction Windows)
+/// fait refuser le lot : il pourrait faire recopier dans le livrable un
+/// fichier de l'opérateur, sa clé de signature par exemple.
 fn lot_files(root: &Path, rel: &Path, files: &mut Vec<SourceFile>) -> Result<(), String> {
     let dir = root.join(rel);
     let entries = fs::read_dir(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
@@ -120,9 +145,37 @@ fn lot_files(root: &Path, rel: &Path, files: &mut Vec<SourceFile>) -> Result<(),
         if name.starts_with('.') || name.ends_with(".tmp") {
             continue;
         }
-        if path.is_dir() {
-            lot_files(root, &rel.join(&name), files)?;
-        } else if path.is_file() {
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("{} : {e}", path.display()))?;
+        if kind.is_symlink() {
+            return Err(format!(
+                "{} : lien symbolique dans le lot, refusé (un lot SecMet n'en contient jamais)",
+                path.display()
+            ));
+        }
+        if kind.is_dir() {
+            let known = [
+                layout::GROUPED_DIR,
+                layout::CERTIFICATES_DIR,
+                layout::PROOFS_DIR,
+            ];
+            // Un niveau seulement, et seulement les dossiers du rangement :
+            // un autre dossier n'est pas un livrable et n'est pas recopié.
+            if rel.as_os_str().is_empty() && known.contains(&name.as_str()) {
+                lot_files(root, &rel.join(&name), files)?;
+            }
+        } else if kind.is_file() {
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if size > MAX_FILE_BYTES {
+                return Err(format!(
+                    "{} : fichier trop gros pour un lot",
+                    path.display()
+                ));
+            }
+            if files.len() >= MAX_FILES {
+                return Err(format!("{} : trop de fichiers pour un lot", root.display()));
+            }
             let sha256 = sha256_file_hex(&path).map_err(|e| format!("{} : {e}", path.display()))?;
             let name = rel
                 .join(&name)
@@ -150,8 +203,8 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
             dir.display()
         ));
     };
-    let text = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("{} : {e}", manifest_path.display()))?;
+    let text =
+        read_json_text(&manifest_path).map_err(|e| format!("{} : {e}", manifest_path.display()))?;
     let signed: SignedManifest = serde_json::from_str(&text)
         .map_err(|e| format!("{} : manifeste illisible ({e})", manifest_path.display()))?;
     manifest::verify_manifest(&signed, &[])
@@ -160,7 +213,7 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
     let mut certificates = Vec::with_capacity(signed.payload.certificates.len());
     for entry in &signed.payload.certificates {
         let path = proofs.join(format!("{}.json", safe_filename(&entry.certificate_id)));
-        let text = fs::read_to_string(&path).map_err(|e| {
+        let text = read_json_text(&path).map_err(|e| {
             format!(
                 "{} : certificat {} manquant ({e})",
                 dir.display(),
@@ -187,6 +240,22 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
     let mut files = Vec::new();
     lot_files(dir, Path::new(""), &mut files)?;
     files.sort_by(|a, b| a.name.cmp(&b.name));
+    // La clé publique jointe doit être celle qui a signé le lot : le
+    // client l'inscrit dans sa liste de confiance.
+    for f in files.iter().filter(|f| {
+        f.name
+            .rsplit('/')
+            .next()
+            .is_some_and(|n| n.starts_with("cle-publique-secmet-") && n.ends_with(".pub"))
+    }) {
+        let text = read_json_text(&f.path).map_err(|e| format!("{} : {e}", f.path.display()))?;
+        if !text.trim().eq_ignore_ascii_case(&signed.public_key) {
+            return Err(format!(
+                "{} : clé publique différente de celle qui a signé le lot",
+                f.path.display()
+            ));
+        }
+    }
     Ok(SourceLot {
         dir: dir.to_path_buf(),
         manifest: signed,
@@ -228,8 +297,8 @@ pub fn discover(dir: &Path) -> Discovered {
     let mut subdirs: Vec<PathBuf> = match fs::read_dir(dir) {
         Ok(entries) => entries
             .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .map(|e| e.path())
-            .filter(|p| p.is_dir())
             .collect(),
         Err(e) => {
             out.refused.push(format!("{} : {e}", dir.display()));
@@ -307,6 +376,14 @@ pub struct Grouping {
     pub entries: Vec<Entry>,
     /// Avertissements (n'empêchent pas le regroupement).
     pub warnings: Vec<String>,
+    /// Alertes graves : clés de signature inconnues ou aucune liste de
+    /// confiance (affichées en rouge, n'empêchent pas le regroupement).
+    pub alerts: Vec<String>,
+    /// Clés de signature (`key_id`) absentes de la liste de confiance du
+    /// poste : toutes, faute de liste.
+    pub untrusted_keys: Vec<String>,
+    /// Le poste a une liste de clés de confiance.
+    pub has_trust_list: bool,
 }
 
 /// Instant d'un certificat pour départager deux passages : fin de
@@ -337,6 +414,12 @@ const PLACEHOLDER_SERIALS: &[&str] = &[
 /// Numéro de série de machine exploitable, ou `None` (vide, valeur d'usine,
 /// un seul caractère répété comme `0000000`).
 pub fn machine_serial(raw: &str) -> Option<&str> {
+    usable_serial(raw)
+}
+
+/// Numéro de série (machine ou disque) qui identifie quelque chose : ni
+/// vide, ni valeur d'usine, ni un seul caractère répété.
+pub fn usable_serial(raw: &str) -> Option<&str> {
     let s = raw.trim();
     let lower = s.to_lowercase();
     let mut chars = s.chars();
@@ -392,20 +475,28 @@ pub struct Machine {
 
 /// Clé d'identité d'un disque : modèle et série, sans espaces de bord ni
 /// casse ; `None` sans série.
-fn disk_key(a: &SignedAttestation) -> Option<(String, String)> {
-    let serial = a.payload.disk.serial.trim();
-    if serial.is_empty() {
-        return None;
-    }
+fn disk_key(a: &SignedAttestation) -> Option<(String, String, String)> {
+    let serial = usable_serial(&a.payload.disk.serial)?;
+    // La machine fait partie de l'identité : deux portables dont les disques
+    // annoncent la même série (série générique, pont USB) ne sont pas un
+    // repassage, et un échec ne disparaît pas derrière le succès de l'autre.
+    let machine = usable_serial(&a.payload.bench.serial)
+        .unwrap_or_default()
+        .to_lowercase();
     Some((
         a.payload.disk.model.trim().to_lowercase(),
         serial.to_lowercase(),
+        machine,
     ))
 }
 
 /// Construit le regroupement : contrôle les lots, écarte un lot ajouté deux
 /// fois, résout les disques repassés.
-pub fn build(mut lots: Vec<SourceLot>) -> Result<Grouping, String> {
+///
+/// `trusted` : clés de confiance du poste ([`crate::sign::default_trusted_keys`]).
+/// Une clé absente de la liste, ou l'absence de liste, est signalée : la
+/// signature d'un lot prouve seulement qu'il vient du détenteur de sa clé.
+pub fn build(mut lots: Vec<SourceLot>, trusted: &[String]) -> Result<Grouping, String> {
     if lots.is_empty() {
         return Err("aucun lot à regrouper".into());
     }
@@ -498,7 +589,7 @@ pub fn build(mut lots: Vec<SourceLot>) -> Result<Grouping, String> {
     }
 
     // Disques repassés : le dernier succès compte, sinon le dernier passage.
-    let mut groups: HashMap<(String, String), Vec<(usize, usize)>> = HashMap::new();
+    let mut groups: HashMap<(String, String, String), Vec<(usize, usize)>> = HashMap::new();
     for (li, lot) in lots.iter().enumerate() {
         for (ci, c) in lot.certificates.iter().enumerate() {
             if let Some(key) = disk_key(c) {
@@ -519,9 +610,32 @@ pub fn build(mut lots: Vec<SourceLot>) -> Result<Grouping, String> {
             })
             .copied();
         if let Some(w) = winner {
-            let by = cert(&w).payload.certificate_id.clone();
+            let won = cert(&w);
+            let by = won.payload.certificate_id.clone();
             for m in members.iter().filter(|m| **m != w) {
                 redone.insert(*m, by.clone());
+                // Un échec effacé du bilan se dit, avec la clé si elle change.
+                let lost = cert(m);
+                if lost.payload.erasure.outcome != Outcome::Success
+                    && won.payload.erasure.outcome == Outcome::Success
+                {
+                    let mut text = format!(
+                        "disque {} {} : l'échec {} (lot {}) est remplacé par le succès {} (lot {})",
+                        lost.payload.disk.model.trim(),
+                        lost.payload.disk.serial.trim(),
+                        lost.payload.certificate_id,
+                        lots[m.0].lot_id(),
+                        by,
+                        lots[w.0].lot_id()
+                    );
+                    if lost.key_id != won.key_id {
+                        text.push_str(&format!(
+                            ", signé par une autre clé ({} au lieu de {})",
+                            won.key_id, lost.key_id
+                        ));
+                    }
+                    warnings.push(text);
+                }
             }
         }
     }
@@ -539,19 +653,53 @@ pub fn build(mut lots: Vec<SourceLot>) -> Result<Grouping, String> {
             },
         })
         .collect();
+    // Confiance : chaque clé doit être dans la liste du poste.
+    let has_trust_list = !trusted.is_empty();
+    let mut untrusted_keys: Vec<String> = Vec::new();
+    for lot in &lots {
+        let m = &lot.manifest;
+        if !crate::sign::is_trusted(trusted, &m.key_id, &m.public_key)
+            && !untrusted_keys.contains(&m.key_id)
+        {
+            untrusted_keys.push(m.key_id.clone());
+        }
+    }
+    let mut alerts = Vec::new();
+    if !has_trust_list {
+        alerts.push(
+            "aucune clé de confiance enregistrée sur ce poste (fichier trusted-keys) : rien ne \
+             garantit que ces lots viennent de vos clés SecMet"
+                .into(),
+        );
+    } else {
+        for key in &untrusted_keys {
+            let ids: Vec<&str> = lots
+                .iter()
+                .filter(|l| l.key_id() == key)
+                .map(SourceLot::lot_id)
+                .collect();
+            alerts.push(format!(
+                "clé de signature {key} inconnue (absente de la liste de confiance) : lots {}",
+                ids.join(", ")
+            ));
+        }
+    }
     let grouping = Grouping {
         lots,
         entries,
         warnings,
+        alerts,
+        untrusted_keys,
+        has_trust_list,
     };
     let no_serial = grouping.totals().no_serial;
     let mut grouping = grouping;
     if no_serial > 0 {
         grouping.warnings.push(if no_serial == 1 {
-            "1 disque sans numéro de série : un éventuel repassage ne peut pas être repéré".into()
+            "1 disque sans numéro de série exploitable : un éventuel repassage ne peut pas être repéré".into()
         } else {
             format!(
-                "{no_serial} disques sans numéro de série : un éventuel repassage ne peut pas être repéré"
+                "{no_serial} disques sans numéro de série exploitable : un éventuel repassage ne peut pas être repéré"
             )
         });
     }
@@ -569,7 +717,7 @@ impl Grouping {
         let mut t = Totals::default();
         for e in &self.entries {
             let a = &self.certificate(e).payload;
-            if a.disk.serial.trim().is_empty() {
+            if usable_serial(&a.disk.serial).is_none() {
                 t.no_serial += 1;
             }
             if e.status != EntryStatus::Counted {
@@ -846,7 +994,7 @@ impl Grouping {
                     }
                 })
                 .collect(),
-            warnings: self.warnings.clone(),
+            warnings: self.alerts.iter().chain(&self.warnings).cloned().collect(),
         }
     }
 }
@@ -958,6 +1106,13 @@ pub(crate) mod tests {
     use crate::manifest::{entry_for, sign_manifest, LotManifest};
     use crate::model::tests::sample;
     use crate::sign::SigningIdentity;
+
+    /// Clés de confiance des lots d'essai (graines 1 à 5).
+    pub fn trust() -> Vec<String> {
+        (1u8..=5)
+            .map(|seed| SigningIdentity::from_seed(&[seed; 32]).public_key_hex())
+            .collect()
+    }
 
     /// Écrit un lot clôturé de `disks` (série, succès, fin) signé par la
     /// clé `seed` dans `root/<lot_id>/`, comme la clôture de SecMet.
@@ -1088,7 +1243,7 @@ pub(crate) mod tests {
         assert_eq!(flat.files.len(), 5);
         assert!(flat.files.iter().any(|f| f.name == "L-A-manifest.json"));
         // Même lot à plat et rangé : même manifeste, compté une fois.
-        let g = build(vec![flat, tidy]).unwrap();
+        let g = build(vec![flat, tidy], &trust()).unwrap();
         assert_eq!(g.lots.len(), 1);
         assert_eq!(discover(tmp.path()).lots.len(), 1);
     }
@@ -1155,7 +1310,7 @@ pub(crate) mod tests {
                 ("S2", true, "2026-11-26 14:30:00"),
             ],
         );
-        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()]).unwrap();
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust()).unwrap();
         let machines = g.machines();
         let serials: Vec<&str> = machines.iter().map(|m| m.serial.as_str()).collect();
         assert_eq!(serials, ["PC-S1", "PC-S2", "PC-S3"]);
@@ -1228,7 +1383,7 @@ pub(crate) mod tests {
                 ("S3", true, "2026-11-26 14:30:00"),
             ],
         );
-        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()]).unwrap();
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust()).unwrap();
         let t = g.totals();
         assert_eq!(t.disks, 3);
         assert_eq!(t.success, 3);
@@ -1251,7 +1406,142 @@ pub(crate) mod tests {
         );
         assert_eq!(g.key_ids().len(), 2);
         assert_eq!(g.reference(), "Mission");
-        assert!(g.warnings.is_empty(), "{:?}", g.warnings);
+        // L'échec remplacé se dit, avec le changement de clé.
+        assert_eq!(g.warnings.len(), 1, "{:?}", g.warnings);
+        assert!(g.warnings[0].contains("l'échec SEC-L-A-0-sda (lot L-A) est remplacé"));
+        assert!(g.warnings[0].contains("autre clé"));
+        assert!(g.untrusted_keys.is_empty());
+    }
+
+    #[test]
+    fn unknown_keys_and_a_missing_trust_list_are_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "M",
+            &[("S1", true, "2026-11-26 10:00:00")],
+        );
+        let b = write_lot(
+            tmp.path(),
+            2,
+            "L-B",
+            "M",
+            &[("S2", true, "2026-11-26 11:00:00")],
+        );
+        let lots = || vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()];
+        // Seule la clé 1 est de confiance : la clé 2 est signalée.
+        let only_one = vec![SigningIdentity::from_seed(&[1; 32]).key_id()];
+        let g = build(lots(), &only_one).unwrap();
+        assert!(g.has_trust_list);
+        assert_eq!(g.untrusted_keys, [lots()[1].key_id().to_string()]);
+        assert!(g
+            .alerts
+            .iter()
+            .any(|w| w.contains("inconnue") && w.contains("L-B")));
+        // Aucune liste : tout est inconnu, et c'est dit.
+        let g = build(lots(), &[]).unwrap();
+        assert!(!g.has_trust_list);
+        assert_eq!(g.untrusted_keys.len(), 2);
+        assert!(g
+            .alerts
+            .iter()
+            .any(|w| w.contains("aucune clé de confiance")));
+    }
+
+    #[test]
+    fn the_same_disk_serial_on_two_laptops_is_not_a_redo() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Même série de disque (générique), machines différentes (PC-…
+        // dérivé de la série par write_lot : on la force ici).
+        let a = write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "M",
+            &[("S1", false, "2026-11-26 10:00:00")],
+        );
+        let b = write_lot(
+            tmp.path(),
+            1,
+            "L-B",
+            "M",
+            &[("S1", true, "2026-11-26 11:00:00")],
+        );
+        let mut la = load_lot(&a).unwrap();
+        la.certificates[0].payload.bench.serial = "5CGAAAA".into();
+        let mut lb = load_lot(&b).unwrap();
+        lb.certificates[0].payload.bench.serial = "5CGBBBB".into();
+        let g = build(vec![la, lb], &trust()).unwrap();
+        let t = g.totals();
+        assert_eq!((t.disks, t.failed, t.redone), (2, 1, 0));
+        // Série d'usine : jamais dédoublonnée.
+        let c = write_lot(
+            tmp.path(),
+            1,
+            "L-C",
+            "M",
+            &[("0000000000", false, "2026-11-26 10:00:00")],
+        );
+        let d = write_lot(
+            tmp.path(),
+            1,
+            "L-D",
+            "M",
+            &[("0000000000", true, "2026-11-26 11:00:00")],
+        );
+        let g = build(vec![load_lot(&c).unwrap(), load_lot(&d).unwrap()], &trust()).unwrap();
+        let t = g.totals();
+        assert_eq!((t.failed, t.redone, t.no_serial), (1, 0, 2));
+    }
+
+    #[test]
+    fn a_symlink_or_a_foreign_public_key_refuses_the_lot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "M",
+            &[("S1", true, "2026-11-26 10:00:00")],
+        );
+        let secret = tmp.path().join("secret");
+        fs::create_dir_all(&secret).unwrap();
+        fs::write(secret.join("attestation-key.hex"), b"00").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&secret, dir.join("certificats").join("x")).unwrap();
+            assert!(load_lot(&dir).unwrap_err().contains("lien symbolique"));
+            fs::remove_file(dir.join("certificats").join("x")).unwrap();
+            std::os::unix::fs::symlink(
+                secret.join("attestation-key.hex"),
+                dir.join("preuves").join("k.json"),
+            )
+            .unwrap();
+            assert!(load_lot(&dir).unwrap_err().contains("lien symbolique"));
+            fs::remove_file(dir.join("preuves").join("k.json")).unwrap();
+        }
+        // Un dossier inconnu n'est pas recopié.
+        fs::create_dir_all(dir.join("autre")).unwrap();
+        fs::write(dir.join("autre").join("x.txt"), b"x").unwrap();
+        let lot = load_lot(&dir).unwrap();
+        assert!(lot.files.iter().all(|f| !f.name.starts_with("autre/")));
+        // Clé publique jointe qui n'est pas celle du lot.
+        let pubfile = fs::read_dir(dir.join("preuves"))
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().ends_with(".pub"))
+            .unwrap()
+            .path();
+        fs::write(
+            &pubfile,
+            SigningIdentity::from_seed(&[9; 32]).public_key_hex(),
+        )
+        .unwrap();
+        assert!(load_lot(&dir)
+            .unwrap_err()
+            .contains("clé publique différente"));
     }
 
     #[test]
@@ -1271,7 +1561,7 @@ pub(crate) mod tests {
             "M",
             &[("S1", false, "2026-11-26 15:00:00")],
         );
-        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()]).unwrap();
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust()).unwrap();
         let counted: Vec<_> = g
             .entries
             .iter()
@@ -1295,7 +1585,7 @@ pub(crate) mod tests {
             "M",
             &[("S1", true, "2026-11-26 10:00:00")],
         );
-        let g = build(vec![load_lot(&a).unwrap(), load_lot(&a).unwrap()]).unwrap();
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&a).unwrap()], &trust()).unwrap();
         assert_eq!(g.lots.len(), 1);
         assert_eq!(g.warnings.len(), 1);
         // Même identifiant, même clé, autre contenu.
@@ -1307,9 +1597,11 @@ pub(crate) mod tests {
             "M",
             &[("S9", true, "2026-11-26 11:00:00")],
         );
-        assert!(build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()])
-            .unwrap_err()
-            .contains("contenus différents"));
+        assert!(
+            build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust())
+                .unwrap_err()
+                .contains("contenus différents")
+        );
     }
 
     #[test]
@@ -1329,7 +1621,7 @@ pub(crate) mod tests {
             "Client Y",
             &[("S2", true, "2026-11-26 11:00:00")],
         );
-        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()]).unwrap();
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust()).unwrap();
         assert!(g.warnings[0].contains("références client différentes"));
         assert_eq!(g.reference(), "");
     }
@@ -1352,7 +1644,7 @@ pub(crate) mod tests {
             "M",
             &[("S2", true, "2026-11-26 11:00:00")],
         );
-        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()]).unwrap();
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust()).unwrap();
         let w = write(
             &g,
             out.path(),

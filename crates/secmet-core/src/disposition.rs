@@ -313,10 +313,11 @@ fn classify_failure(
         evidence.push(DispositionReason::UnreadableSectors);
     }
     if steps.iter().any(|s| {
-        s.is_host()
-            && (s.failed_on(FailureCriterion::PatternMismatch)
-                || s.failed_on(FailureCriterion::NotZeroed)
-                || s.failed_on(FailureCriterion::SignatureStillPresent))
+        s.failed_on(FailureCriterion::CanaryNotWritten)
+            || s.is_host()
+                && (s.failed_on(FailureCriterion::PatternMismatch)
+                    || s.failed_on(FailureCriterion::NotZeroed)
+                    || s.failed_on(FailureCriterion::SignatureStillPresent))
     }) {
         evidence.push(DispositionReason::WritesNotPersisted);
     }
@@ -463,6 +464,20 @@ mod tests {
         let v = classify_run(&p, &steps);
         assert_eq!(v.disposition, Disposition::DestroyRecommended);
         assert_eq!(v.reasons, [DispositionReason::FirmwareIneffective]);
+    }
+
+    #[test]
+    fn a_disk_that_does_not_keep_canaries_must_be_destroyed() {
+        let p = plan(&sata_ssd_sanitize());
+        let v = classify_run(
+            &p,
+            &[trace(
+                EraseMethod::AtaSanitizeBlockErase,
+                StepOutcome::Failed(Some(FailureCriterion::CanaryNotWritten)),
+            )],
+        );
+        assert_eq!(v.disposition, Disposition::DestroyRequired);
+        assert!(v.reasons.contains(&DispositionReason::WritesNotPersisted));
     }
 
     #[test]

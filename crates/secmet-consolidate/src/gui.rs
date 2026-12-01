@@ -101,7 +101,10 @@ impl App {
         self.grouping = if self.lots.is_empty() {
             None
         } else {
-            Some(consolidation::build(self.lots.clone()))
+            Some(consolidation::build(
+                self.lots.clone(),
+                &secmet_attest::sign::default_trusted_keys(),
+            ))
         };
     }
 
@@ -329,6 +332,9 @@ impl App {
                 let reference = g.reference();
                 if !reference.is_empty() {
                     ui.label(format!("Référence client : {reference}"));
+                }
+                for w in &g.alerts {
+                    ui.colored_label(RED, format!("✖ {w}"));
                 }
                 for w in &g.warnings {
                     ui.colored_label(AMBER, format!("⚠ {w}"));

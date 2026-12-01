@@ -562,8 +562,11 @@ pub fn render_grouping(
     pager.y -= h + GAP;
     pager.fresh = false;
 
-    if !grouping.warnings.is_empty() {
+    if !grouping.warnings.is_empty() || !grouping.alerts.is_empty() {
         pager.section(g.warnings_title);
+        for w in &grouping.alerts {
+            pager.paragraph(&format!("• {w}"), RED);
+        }
         for w in &grouping.warnings {
             pager.paragraph(&format!("• {w}"), AMBER);
         }
@@ -753,7 +756,10 @@ mod tests {
             );
             lots.push(load_lot(&dir).unwrap());
         }
-        (tmp, build(lots).unwrap())
+        (
+            tmp,
+            build(lots, &crate::consolidation::tests::trust()).unwrap(),
+        )
     }
 
     #[test]

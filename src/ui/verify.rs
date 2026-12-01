@@ -43,6 +43,7 @@ fn criterion_label(lang: Lang, code: &str) -> &str {
         "NotZeroed" => "bloc non remis à zéro",
         "SampleReadError" => "bloc échantillonné illisible",
         "SignatureStillPresent" => "signature résiduelle présente",
+        "CanaryNotWritten" => "témoins non enregistrés par le disque",
         "SecurityStillEnabled" => "mot de passe ATA encore actif",
         "CommandNotAttested" => "commande non attestée",
         other => return other,

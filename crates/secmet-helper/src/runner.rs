@@ -436,6 +436,20 @@ fn write_canaries(
     Ok(())
 }
 
+/// LBA de `sample` lisibles dont le canari ne se relit pas (les blocs
+/// illisibles ne sont pas comptés ici).
+fn canaries_not_written(target: &mut dyn Target, seed: &SessionSeed, sample: &[u64]) -> Vec<u64> {
+    let mut block = vec![0u8; target.block_size() as usize];
+    sample
+        .iter()
+        .copied()
+        .filter(|&lba| {
+            target.read_blocks(lba, &mut block).is_ok()
+                && canary::classify(seed, lba, &block, 0) != canary::BlockContent::CanaryIntact
+        })
+        .collect()
+}
+
 /// Relit `sample` et compte les canaris intacts (pour `PrepareCanaries`).
 pub fn count_canaries_present(
     target: &mut dyn Target,
@@ -632,6 +646,23 @@ fn run_firmware_step(
             sample.len() as u64 * block_size,
         );
         write_canaries(target, ctx.seed, sample, &mut phase)?;
+        // Relus avant la commande : un disque qui acquitte les écritures sans
+        // les enregistrer n'aurait aucun canari à effacer, et la validation
+        // (« aucun canari ne subsiste ») passerait sans rien prouver.
+        // Un bloc illisible est laissé à la vérification, qui le signale
+        // (SampleReadError).
+        let missing = canaries_not_written(target, ctx.seed, sample);
+        if let Some(first) = missing.first() {
+            return Err(StepFailure::criterion(
+                FailureCriterion::CanaryNotWritten,
+                format!(
+                    "{} canari(s) sur {} absent(s) à la relecture avant la commande, premier LBA {first} : \
+                     le disque n'enregistre pas les écritures",
+                    missing.len(),
+                    sample.len()
+                ),
+            ));
+        }
     }
     {
         ctx.handle
@@ -1180,6 +1211,30 @@ mod tests {
             Some("PatternMismatch")
         );
         assert!(report.steps[0].validation.as_ref().unwrap().anomalies > 0);
+    }
+
+    #[test]
+    fn a_disk_that_drops_writes_never_gets_a_firmware_purge() {
+        // Écritures ignorées ET commande ignorée : sans relecture des
+        // canaris, rien ne subsistait et Purge était certifié.
+        let mut plan = plan_for(&caps(true, false), Preferences::default());
+        small_sampling(&mut plan);
+        let mut disk = MemoryDisk::new(512, BLOCKS, 0x42);
+        disk.drop_writes = true;
+        disk.firmware = FakeFirmware::Ignores;
+        let report = run_plan(
+            &mut disk,
+            &plan,
+            &seed(),
+            &JobHandle::new(),
+            &mut Vec::new(),
+        );
+        assert_eq!(report.outcome, Outcome::Failed, "{report:?}");
+        assert_eq!(
+            report.steps[0].criterion.as_deref(),
+            Some("CanaryNotWritten")
+        );
+        assert_ne!(report.achieved_level.as_deref(), Some("Purge"));
     }
 
     #[test]

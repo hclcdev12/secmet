@@ -171,9 +171,54 @@ pub(crate) fn verify_raw(
         .map_err(|_| AttestError::Signature(BAD_SIGNATURE.into()))
 }
 
+/// Clés de confiance des emplacements par défaut : `SECMET_TRUSTED_KEYS`
+/// (séparées par `:`), `/etc/secmet/trusted-keys`, sous `SECMET_DATA_DIR`
+/// `config/attestation-key.pub` et `config/trusted-keys`, sous
+/// `~/.config/secmet/` (ou `XDG_CONFIG_HOME`) `attestation-key.pub` et
+/// `trusted-keys`, et sous Windows `%APPDATA%\secmet\trusted-keys`. Une clé
+/// par ligne, `#` pour un commentaire.
+pub fn default_trusted_keys() -> Vec<String> {
+    use std::path::PathBuf;
+    let mut keys = Vec::new();
+    if let Ok(env) = std::env::var("SECMET_TRUSTED_KEYS") {
+        keys.extend(
+            env.split(':')
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(String::from),
+        );
+    }
+    let mut files = vec![PathBuf::from("/etc/secmet/trusted-keys")];
+    if let Some(data) = std::env::var_os("SECMET_DATA_DIR").map(PathBuf::from) {
+        files.push(data.join("config").join("attestation-key.pub"));
+        files.push(data.join("config").join("trusted-keys"));
+    }
+    if let Some(cfg) = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    {
+        files.push(cfg.join("secmet").join("attestation-key.pub"));
+        files.push(cfg.join("secmet").join("trusted-keys"));
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+        files.push(appdata.join("secmet").join("trusted-keys"));
+    }
+    for file in files {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            keys.extend(
+                text.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .map(String::from),
+            );
+        }
+    }
+    keys
+}
+
 /// Une clé de confiance se donne par sa clé publique (64 hex) ou par son
 /// identifiant (16 hex) ; les deux désignent la même clé.
-pub(crate) fn is_trusted(trusted_keys: &[String], key_id: &str, public_key: &str) -> bool {
+pub fn is_trusted(trusted_keys: &[String], key_id: &str, public_key: &str) -> bool {
     trusted_keys.iter().any(|k| {
         let k = k.trim();
         k.eq_ignore_ascii_case(public_key) || k.eq_ignore_ascii_case(key_id)

@@ -198,11 +198,15 @@ Scénarios de recette de la clé et des lots ; ils sont repris et complétés da
 **Contrôles, lot par lot** (un lot refusé l'est avec sa raison) :
 - lot clôturé seulement : sans manifeste (lot ouvert, dossier quelconque), refus ;
 - signature du manifeste, signature de chaque attestation, même clé pour le manifeste et ses attestations ;
-- confrontation au manifeste (`manifest::reconcile`) : aucune attestation manquante, modifiée ou en trop.
+- confrontation au manifeste (`manifest::reconcile`) : aucune attestation manquante, modifiée ou en trop ;
+- la clé publique jointe (`cle-publique-secmet-….pub`) est celle qui a signé le lot ;
+- (0.6.3) aucun lien symbolique ni jonction dans le lot (refus) ; seuls les fichiers ordinaires de la racine et de `groupe/`, `certificats/`, `preuves/` sont recopiés ; taille des fichiers et des JSON plafonnée.
+
+**Clés de confiance (0.6.3).** Une signature valide prouve seulement que le lot vient du détenteur de sa clé. Le regroupement confronte donc chaque clé à la liste de confiance du poste, la même que `secmet-verify` (`/etc/secmet/trusted-keys`, `~/.config/secmet/trusted-keys`, sous Windows `%APPDATA%\secmet\trusted-keys`) : une clé absente, ou l'absence de liste, s'affiche **en rouge** dans la fenêtre et dans le PDF (« clé de signature … inconnue »), sans bloquer le regroupement.
 
 **Règles de regroupement** (décidées le 2026-11-27) :
 - un même lot ajouté deux fois (même clé, même identifiant, même signature) n'est compté qu'une fois ; deux copies divergentes sont refusées ; un même certificat dans deux lots est refusé ;
-- **disque repassé** sur une autre clé (même modèle et même numéro de série dans plusieurs lots) : le dernier effacement **réussi** compte, à défaut le dernier passage ; les autres certificats sont listés comme « repassé (remplacé par … ) » et ne sont pas comptés. Un disque sans numéro de série ne peut pas être rapproché (avertissement) ;
+- **disque repassé** sur une autre clé (même modèle, même numéro de série et même machine dans plusieurs lots) : le dernier effacement **réussi** compte, à défaut le dernier passage ; les autres certificats sont listés comme « repassé (remplacé par … ) » et ne sont pas comptés. Depuis la 0.6.3, la machine (série DMI) fait partie de l'identité : deux portables dont les disques annoncent la même série ne sont pas un repassage ; un échec remplacé par un succès est toujours signalé, avec la clé quand elle change. Un disque sans numéro de série exploitable (vide, valeur d'usine, un seul caractère répété) ne peut pas être rapproché (avertissement) ;
 - les lots sont reliés par la **référence client** déjà signée dans le manifeste : références différentes, ou absentes sur plusieurs lots, donnent un avertissement, pas un refus. Pas d'identifiant de mission, pas de changement de format du manifeste ;
 - politiques de classement différentes selon les lots : avertissement.
 

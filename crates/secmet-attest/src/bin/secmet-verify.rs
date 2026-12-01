@@ -34,38 +34,7 @@ fn usage() -> i32 {
 
 /// Clés de confiance des emplacements par défaut (voir la doc du module).
 fn default_trusted_keys() -> Vec<String> {
-    let mut keys = Vec::new();
-    if let Ok(env) = std::env::var("SECMET_TRUSTED_KEYS") {
-        keys.extend(
-            env.split(':')
-                .map(str::trim)
-                .filter(|k| !k.is_empty())
-                .map(String::from),
-        );
-    }
-    let mut files = vec![PathBuf::from("/etc/secmet/trusted-keys")];
-    if let Some(data) = std::env::var_os("SECMET_DATA_DIR").map(PathBuf::from) {
-        files.push(data.join("config").join("attestation-key.pub"));
-        files.push(data.join("config").join("trusted-keys"));
-    }
-    if let Some(cfg) = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    {
-        files.push(cfg.join("secmet").join("attestation-key.pub"));
-        files.push(cfg.join("secmet").join("trusted-keys"));
-    }
-    for file in files {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            keys.extend(
-                text.lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                    .map(String::from),
-            );
-        }
-    }
-    keys
+    secmet_attest::sign::default_trusted_keys()
 }
 
 fn describe(signed: &SignedAttestation, trusted: bool) {

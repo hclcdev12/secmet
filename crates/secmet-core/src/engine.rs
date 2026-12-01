@@ -177,6 +177,10 @@ pub enum FailureCriterion {
     SanitizeNotCompleted,
     /// Un canari écrit avant l'effacement est encore lisible.
     CanaryStillPresent,
+    /// Les canaris écrits avant l'effacement ne se relisent pas : le disque
+    /// n'enregistre pas les écritures, leur absence après la commande ne
+    /// prouverait rien.
+    CanaryNotWritten,
     /// Un bloc échantillonné ne contient pas le motif attendu de la passe.
     PatternMismatch,
     /// Un bloc échantillonné n'est pas à zéro après la passe de zéros.
@@ -606,6 +610,7 @@ fn step(
             }
         }
         firmware => {
+            criteria.push(FailureCriterion::CanaryNotWritten);
             criteria.push(FailureCriterion::FirmwareReportedFailure);
             if firmware.is_ata_sanitize()
                 || matches!(

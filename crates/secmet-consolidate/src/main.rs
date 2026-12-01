@@ -105,13 +105,19 @@ fn cli(args: &[String]) -> ExitCode {
         eprintln!("Regroupement abandonné : corrigez ou retirez les dossiers refusés.");
         return ExitCode::FAILURE;
     }
-    let grouping = match secmet_attest::consolidation::build(lots) {
+    let grouping = match secmet_attest::consolidation::build(
+        lots,
+        &secmet_attest::sign::default_trusted_keys(),
+    ) {
         Ok(g) => g,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
         }
     };
+    for w in &grouping.alerts {
+        eprintln!("ALERTE     {w}");
+    }
     for w in &grouping.warnings {
         eprintln!("ATTENTION  {w}");
     }

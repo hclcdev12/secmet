@@ -8,7 +8,7 @@
 use std::ffi::CStr;
 use std::fs;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -245,9 +245,51 @@ fn get_text(url: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// Dossier des téléchargements de mise à jour.
-fn download_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("secmet-update-{}", unsafe_uid()))
+/// Dossier privé des téléchargements de mise à jour : `secmet-update` dans
+/// `$XDG_RUNTIME_DIR` (propre à l'utilisateur, 0700), sinon un dossier neuf
+/// au nom aléatoire dans le dossier temporaire. Le paquet vérifié y attend
+/// l'installation en root : un autre compte ne doit pas pouvoir l'y
+/// remplacer (un dossier `/tmp/secmet-update-<uid>` prévisible pouvait être
+/// créé à l'avance par un autre compte).
+fn download_dir() -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let uid = unsafe_uid();
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
+        if check_private_dir(&runtime, uid).is_ok() {
+            let dir = runtime.join("secmet-update");
+            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("{} : {e}", dir.display())),
+            }
+            check_private_dir(&dir, uid)?;
+            return Ok(dir);
+        }
+    }
+    let mut random = [0u8; 8];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut random);
+    let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let dir = std::env::temp_dir().join(format!("secmet-update-{uid}-{suffix}"));
+    // `create` (pas `create_dir_all`) : échoue si le nom existe déjà.
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| format!("{} : {e}", dir.display()))?;
+    check_private_dir(&dir, uid)?;
+    Ok(dir)
+}
+
+/// `dir` est un vrai dossier (pas un lien), à `uid`, fermé aux autres.
+fn check_private_dir(dir: &Path, uid: u32) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    if !meta.file_type().is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(format!(
+            "{} : dossier de téléchargement non privé (propriétaire ou droits inattendus)",
+            dir.display()
+        ));
+    }
+    Ok(())
 }
 
 fn unsafe_uid() -> u32 {
@@ -295,8 +337,7 @@ pub fn download_and_verify(latest: &LatestRelease, kind: PackageKind) -> Result<
         .map(|e| e.sha256)
         .ok_or_else(|| format!("{name} absent de SHA256SUMS"))?;
 
-    let dir = download_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    let dir = download_dir()?;
     let path = dir.join(&name);
     let tmp = dir.join(format!("{name}.part"));
     let response = agent()
@@ -604,6 +645,30 @@ mod tests {
         pruned.sort();
         assert_eq!(pruned, vec!["0.3.4".to_string(), "0.3.9".to_string()]);
         assert!(versions_to_prune(&v[..1], 2).is_empty());
+    }
+
+    #[test]
+    fn download_dir_must_be_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let uid = unsafe_uid();
+        let open = tmp.path().join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(check_private_dir(&open, uid).is_err());
+        let private = tmp.path().join("private");
+        fs::create_dir(&private).unwrap();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(check_private_dir(&private, uid).is_ok());
+        // Un lien vers un dossier privé n'est pas accepté.
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&private, &link).unwrap();
+        assert!(check_private_dir(&link, uid).is_err());
+        // Autre propriétaire.
+        assert!(check_private_dir(&private, uid + 1).is_err());
+        // Le dossier rendu est privé et neuf à chaque appel hors XDG.
+        let dir = download_dir().unwrap();
+        assert!(check_private_dir(&dir, uid).is_ok());
     }
 
     #[test]
