@@ -147,12 +147,10 @@ pub fn inventory(places: &Places) -> Inventory {
     let mut inv = Inventory::default();
     for lot in archived_lots(&places.archive) {
         let id = lot.id().to_string();
-        let exported = places.export.as_ref().is_some_and(|mount| {
-            mount
-                .join(&id)
-                .join(format!("{id}-manifest.json"))
-                .is_file()
-        });
+        let exported = places
+            .export
+            .as_ref()
+            .is_some_and(|mount| crate::lot::exported_manifest_present(mount, &id));
         if lot.state().status == LotStatus::Closed && !exported {
             inv.not_exported.push(id.clone());
         }

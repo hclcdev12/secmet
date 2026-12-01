@@ -244,14 +244,40 @@ pub(super) fn show_pdf_generation_dialog(
                 &operator_trimmed,
                 pdf_mode,
             )
-            .map(|exported| {
+            .and_then(|exported| {
+                // Sur la clé : copie sur l'export, rangée en groupe/,
+                // certificats/ (PDF unique avec le numéro de série du
+                // portable), preuves/.
                 let export = export_mount.map(|mount| {
+                    let serial = exported
+                        .signed
+                        .first()
+                        .map(|s| s.payload.bench.serial.as_str());
+                    let mut files =
+                        vec![lot::Deliverable::session_pdf(exported.pdf.clone(), serial)];
+                    files.extend(exported.json.iter().cloned().map(lot::Deliverable::file));
+                    files.extend(
+                        exported
+                            .lot_json
+                            .iter()
+                            .cloned()
+                            .map(lot::Deliverable::file),
+                    );
+                    lot::copy_to_export(&mount, &session_for_thread.certificate_id, &files)
+                });
+                // Sur un poste : rangés dans le dossier des certificats.
+                let pdf = if to_output {
                     let mut files = vec![exported.pdf.clone()];
                     files.extend(exported.json.iter().cloned());
                     files.extend(exported.lot_json.iter().cloned());
-                    lot::copy_to_export(&mount, &session_for_thread.certificate_id, &files)
-                });
-                (exported.pdf, export, fallback)
+                    lot::arrange_in_place(&dir, &files)?
+                        .into_iter()
+                        .next()
+                        .unwrap_or(exported.pdf)
+                } else {
+                    exported.pdf
+                };
+                Ok((pdf, export, fallback))
             });
             let _ = tx.send((result, selected.len(), pdf_mode));
         });

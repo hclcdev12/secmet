@@ -119,8 +119,14 @@ fn cli(args: &[String]) -> ExitCode {
         Ok(w) => {
             let t = grouping.totals();
             println!(
-                "{} : {} {}, {} {}, {} {}",
+                "{} : {} {}, {} {}, {} {}, {} {}",
                 w.dir.display(),
+                t.machines,
+                if t.machines == 1 {
+                    "machine"
+                } else {
+                    "machines"
+                },
                 t.disks,
                 if t.disks == 1 { "disque" } else { "disques" },
                 t.success,

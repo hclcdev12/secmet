@@ -15,6 +15,7 @@
 //! | [`release`]   | Versions publiées : `SHA256SUMS` et `latest.json` signés (clé de version) |
 //! | [`manifest`]  | Manifeste de lot signé : liste des certificats et empreintes (Annexe M) |
 //! | [`consolidation`] | Regroupement de lots clôturés de plusieurs clés (non signé, phase 1) |
+//! | [`layout`] | Rangement des livrables : `groupe/`, `certificats/`, `preuves/` |
 //! | [`system_image`] | Auto-contrôle du système de la clé USB : `SYSTEM.sums` signé (clé de version) |
 //!
 //! Chaîne de confiance : la charge utile ([`model::Attestation`]) est
@@ -30,6 +31,7 @@ pub mod consolidation;
 pub mod export;
 pub mod keystore;
 pub mod lang;
+pub mod layout;
 pub mod legal;
 pub mod manifest;
 pub mod model;

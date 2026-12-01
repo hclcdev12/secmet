@@ -850,24 +850,15 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
         // (`trusted-keys`) : même contenu que `attestation-key.pub`.
         let key = lot::PublicKeyInfo::from_hex(&identity.public_key_hex())
             .ok_or_else(|| tr("Clé publique de signature illisible."))?;
-        let key_file = lot::write_public_key_file(lot.dir(), &key)?;
+        lot::write_public_key_file(lot.dir(), &key)?;
         lot.close(&sha256_hex(manifest_json.as_bytes()))?;
 
         // Livrables : PDF groupé, JSON du lot, et pour chaque certificat du
-        // manifeste son attestation et le PDF de sa session. Les entrées
-        // remplacées restent dans l'archive seulement.
-        let mut deliverables: Vec<PathBuf> = vec![exported.pdf.clone()];
-        if let Some(lot_json) = &exported.lot_json {
-            deliverables.push(lot_json.clone());
-        }
-        for envelope in &signed {
-            let p = &envelope.payload;
-            deliverables
-                .push(dir.join(format!("{}.json", export::safe_filename(&p.certificate_id))));
-            deliverables.push(dir.join(format!("{}.pdf", export::safe_filename(&p.session_id))));
-        }
-        deliverables.push(manifest_path.clone());
-        deliverables.push(key_file);
+        // manifeste son attestation et le PDF de sa session (avec le numéro
+        // de série du portable sur la clé), manifeste et clé publique, rangés
+        // en groupe/, certificats/, preuves/. Les entrées remplacées restent
+        // dans l'archive seulement.
+        let deliverables = lot::deliverables(&lot)?;
         // Livrables copiés dans `<sortie>/<LOT>/` (non bloquant) :
         // - depuis la clé, sur sa partition d'export (absente : rien) ; une
         //   clé SecMet branchée sur un poste n'est qu'un disque parmi

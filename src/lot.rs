@@ -21,7 +21,7 @@ use std::sync::Mutex;
 
 use rand::Rng;
 use secmet_attest::sign::SignedAttestation;
-use secmet_attest::{canonical, export, sha256_hex};
+use secmet_attest::{canonical, export, layout, sha256_hex};
 use serde::{Deserialize, Serialize};
 
 /// Instantané du lot.
@@ -78,43 +78,119 @@ pub fn export_mount_on_key() -> Option<PathBuf> {
         .flatten()
 }
 
-/// Copie `files` (ceux qui existent) dans `<mount>/<name>/`, à plat, sous
-/// leur nom de fichier. Rend le dossier cible.
-pub fn copy_to_export(mount: &Path, name: &str, files: &[PathBuf]) -> Result<PathBuf, String> {
+/// Un livrable : fichier source et nom sous lequel il est remis (le PDF
+/// d'une machine porte le numéro de série du portable).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deliverable {
+    /// Fichier à copier.
+    pub src: PathBuf,
+    /// Nom remis ; son type choisit le dossier ([`layout::subdir_for`]).
+    pub name: String,
+}
+
+impl Deliverable {
+    /// Remis sous son propre nom.
+    pub fn file(src: PathBuf) -> Self {
+        let name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Deliverable { src, name }
+    }
+
+    /// PDF unique d'une session : avec le numéro de série de la machine si
+    /// `machine_serial` est donné (portable sur la clé live), sinon sous
+    /// son nom.
+    pub fn session_pdf(src: PathBuf, machine_serial: Option<&str>) -> Self {
+        let mut d = Deliverable::file(src);
+        if let Some(serial) = machine_serial {
+            d.name = layout::with_machine_serial(&d.name, serial);
+        }
+        d
+    }
+}
+
+/// Copie `files` (ceux qui existent) dans `<mount>/<name>/`, rangés par
+/// type : `groupe/` (PDF groupé), `certificats/` (PDF uniques), `preuves/`
+/// (JSON signés et clé publique) ([`layout`]). Rend le dossier cible. Rien
+/// n'est supprimé : un fichier de même nom est remplacé, les autres restent.
+pub fn copy_to_export(mount: &Path, name: &str, files: &[Deliverable]) -> Result<PathBuf, String> {
     let target = mount.join(name);
-    fs::create_dir_all(&target).map_err(|e| format!("{} : {e}", target.display()))?;
-    for src in files.iter().filter(|p| p.is_file()) {
-        let Some(file_name) = src.file_name() else {
-            continue;
-        };
-        fs::copy(src, target.join(file_name)).map_err(|e| format!("{} : {e}", src.display()))?;
+    for d in files
+        .iter()
+        .filter(|d| d.src.is_file() && !d.name.is_empty())
+    {
+        let dest = target.join(layout::place(&d.name));
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{} : {e}", parent.display()))?;
+        }
+        fs::copy(&d.src, &dest).map_err(|e| format!("{} : {e}", d.src.display()))?;
     }
     Ok(target)
 }
 
+/// Le lot `id` est déjà livré dans `<mount>/<id>/` : son manifeste y est,
+/// dans `preuves/` ou à plat (livrables d'avant ce rangement).
+pub fn exported_manifest_present(mount: &Path, id: &str) -> bool {
+    let name = format!("{id}-manifest.json");
+    let dir = mount.join(id);
+    dir.join(layout::PROOFS_DIR).join(&name).is_file() || dir.join(&name).is_file()
+}
+
+/// Rend `files`, écrits dans `dir`, rangés dans ses sous-dossiers
+/// `groupe/`, `certificats/`, `preuves/` (certificats hors lot sur un
+/// poste). Rend leurs nouveaux chemins, dans le même ordre.
+pub fn arrange_in_place(dir: &Path, files: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut moved = Vec::with_capacity(files.len());
+    for src in files {
+        let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            moved.push(src.clone());
+            continue;
+        };
+        let dest = dir.join(layout::place(&name));
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{} : {e}", parent.display()))?;
+        }
+        fs::rename(src, &dest).map_err(|e| format!("{} : {e}", src.display()))?;
+        moved.push(dest);
+    }
+    Ok(moved)
+}
+
 /// Livrables d'un lot clôturé, tels que la clôture les copie : PDF groupé,
 /// JSON du lot, attestation et PDF de session de chaque certificat du
-/// manifeste (les entrées remplacées restent dans l'archive), manifeste.
-pub fn deliverables(lot: &Lot) -> Result<Vec<PathBuf>, String> {
+/// manifeste (les entrées remplacées restent dans l'archive), manifeste,
+/// clé publique. Sur la clé live (lot de machines), le PDF de chaque
+/// machine porte le numéro de série du portable.
+pub fn deliverables(lot: &Lot) -> Result<Vec<Deliverable>, String> {
     let dir = lot.certificates_dir();
     let id = lot.id();
+    let with_serial = lot.state.scope == LotScope::Machines;
     let mut files = vec![
-        dir.join(format!("{id}-lot.pdf")),
-        dir.join(format!("{id}.json")),
+        Deliverable::file(dir.join(format!("{id}-lot.pdf"))),
+        Deliverable::file(dir.join(format!("{id}.json"))),
     ];
+    let mut sessions = std::collections::HashSet::new();
     for r in lot.certificates() {
         let path = dir.join(&r.file);
         let text = fs::read_to_string(&path).map_err(|e| format!("{} : {e}", path.display()))?;
         let envelope: SignedAttestation =
             serde_json::from_str(&text).map_err(|e| format!("{} : {e}", path.display()))?;
-        files.push(path);
-        files.push(dir.join(format!(
-            "{}.pdf",
-            export::safe_filename(&envelope.payload.session_id)
-        )));
+        files.push(Deliverable::file(path));
+        let p = &envelope.payload;
+        if sessions.insert(p.session_id.clone()) {
+            files.push(Deliverable::session_pdf(
+                dir.join(format!("{}.pdf", export::safe_filename(&p.session_id))),
+                with_serial.then_some(p.bench.serial.as_str()),
+            ));
+        }
     }
-    files.push(lot.manifest_path());
-    files.extend(public_key_files(lot.dir()));
+    files.push(Deliverable::file(lot.manifest_path()));
+    files.extend(
+        public_key_files(lot.dir())
+            .into_iter()
+            .map(Deliverable::file),
+    );
     Ok(files)
 }
 
@@ -220,8 +296,7 @@ pub fn export_archived(archive_root: &Path, mount: &Path, only: Option<&str>) ->
     lots.sort_by(|a, b| a.state.id.cmp(&b.state.id));
     for lot in lots {
         let id = lot.id().to_string();
-        let manifest_name = format!("{id}-manifest.json");
-        if only.is_none() && mount.join(&id).join(&manifest_name).is_file() {
+        if only.is_none() && exported_manifest_present(mount, &id) {
             sync.present.push(id);
             continue;
         }
@@ -1163,15 +1238,22 @@ mod tests {
         assert_eq!(sync.copied, vec![id.clone()]);
         assert!(sync.errors.is_empty());
         let out = mount.join(&id);
+        let named_pdf = layout::with_machine_serial(&session_pdf, &envelope.payload.bench.serial);
+        assert_ne!(named_pdf, session_pdf, "série du portable dans le nom");
         for f in [
-            format!("{id}-lot.pdf"),
-            format!("{id}-manifest.json"),
-            cert_file.clone(),
-            session_pdf.clone(),
-            public_key_file_name(&identity.key_id()),
+            format!("groupe/{id}-lot.pdf"),
+            format!("preuves/{id}-manifest.json"),
+            format!("preuves/{cert_file}"),
+            format!("certificats/{named_pdf}"),
+            format!("preuves/{}", public_key_file_name(&identity.key_id())),
         ] {
             assert!(out.join(&f).is_file(), "{f} attendu dans l'export");
         }
+        // Rien à plat à la racine du lot.
+        assert!(fs::read_dir(&out)
+            .unwrap()
+            .flatten()
+            .all(|e| e.path().is_dir()));
         assert!(!mount.join(&dropped_id).exists());
 
         // Deuxième passage : déjà présent ; `only` force la recopie.
@@ -1179,7 +1261,42 @@ mod tests {
         assert_eq!(again.present, vec![id.clone()]);
         assert!(again.copied.is_empty());
         let forced = export_archived(&archive, &mount, Some(&id));
-        assert_eq!(forced.copied, vec![id]);
+        assert_eq!(forced.copied, vec![id.clone()]);
+
+        // Un lot livré à plat (avant ce rangement) compte comme présent :
+        // pas de seconde copie à côté.
+        let old = tmp.path().join("old-export");
+        fs::create_dir_all(old.join(&id)).unwrap();
+        fs::write(old.join(&id).join(format!("{id}-manifest.json")), b"{}").unwrap();
+        let flat = export_archived(&archive, &old, None);
+        assert_eq!(flat.present, vec![id.clone()]);
+        assert!(!old.join(&id).join("preuves").exists());
+    }
+
+    #[test]
+    fn certificates_outside_a_lot_are_arranged_in_the_output_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let names = [
+            "SEC-1.pdf",
+            "SEC-1-sda.json",
+            "SEC-2-lot.pdf",
+            "SEC-2-lot.json",
+        ];
+        let files: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
+        for f in &files {
+            fs::write(f, b"x").unwrap();
+        }
+        // Un fichier de l'utilisateur dans le dossier : laissé en place.
+        fs::write(dir.join("notes.txt"), b"mine").unwrap();
+        let moved = arrange_in_place(dir, &files).unwrap();
+        assert_eq!(moved[0], dir.join("certificats/SEC-1.pdf"));
+        assert_eq!(moved[1], dir.join("preuves/SEC-1-sda.json"));
+        assert_eq!(moved[2], dir.join("groupe/SEC-2-lot.pdf"));
+        assert_eq!(moved[3], dir.join("preuves/SEC-2-lot.json"));
+        assert!(moved.iter().all(|p| p.is_file()));
+        assert!(files.iter().all(|p| !p.exists()));
+        assert!(dir.join("notes.txt").is_file());
     }
 
     #[test]

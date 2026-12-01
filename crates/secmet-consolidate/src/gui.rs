@@ -305,9 +305,10 @@ impl App {
                 let lots = g.lots.len();
                 let keys = g.key_ids().len();
                 ui.label(format!(
-                    "{} · {} · {}",
+                    "{} · {} · {} · {}",
                     plural(lots, "lot", "lots"),
                     plural(keys, "clé de signature", "clés de signature"),
+                    plural(t.machines, "machine", "machines"),
                     plural(t.disks, "disque", "disques"),
                 ));
                 ui.horizontal(|ui| {
@@ -332,6 +333,7 @@ impl App {
                 for w in &g.warnings {
                     ui.colored_label(AMBER, format!("⚠ {w}"));
                 }
+                ui_machines(ui, g);
             }
         }
     }
@@ -416,6 +418,55 @@ impl App {
 }
 
 /// « 1 lot », « 3 lots ».
+/// Liste des machines par numéro de série, à comparer à l'inventaire
+/// pour repérer un portable oublié (la même liste figure dans le PDF).
+fn ui_machines(ui: &mut egui::Ui, g: &Grouping) {
+    let machines = g.machines();
+    egui::CollapsingHeader::new(format!("Machines par numéro de série ({})", machines.len()))
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("machines")
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("machines")
+                        .striped(true)
+                        .num_columns(5)
+                        .show(ui, |ui| {
+                            for title in [
+                                "#",
+                                "N° de série",
+                                "Constructeur et modèle",
+                                "Disques",
+                                "Lot",
+                            ] {
+                                ui.strong(title);
+                            }
+                            ui.end_row();
+                            for (i, m) in machines.iter().enumerate() {
+                                ui.label((i + 1).to_string());
+                                if m.serial.is_empty() {
+                                    ui.weak("non renseigné");
+                                } else {
+                                    ui.monospace(&m.serial);
+                                }
+                                ui.label(consolidation::machine_label(&m.manufacturer, &m.model));
+                                let disks = m.entries.len().to_string();
+                                if m.success {
+                                    ui.colored_label(GREEN, disks);
+                                } else {
+                                    ui.colored_label(RED, format!("{disks} (échec)"));
+                                }
+                                let lots: Vec<&str> =
+                                    m.lots.iter().map(|&l| g.lots[l].lot_id()).collect();
+                                ui.label(lots.join(", "));
+                                ui.end_row();
+                            }
+                        });
+                });
+        });
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")

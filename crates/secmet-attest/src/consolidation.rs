@@ -16,7 +16,9 @@
 //! - un disque (même numéro de série et même modèle) présent dans plusieurs
 //!   lots, typiquement un portable repassé sur une autre clé : le dernier
 //!   effacement réussi compte, les autres sont marqués « repassé » ;
-//! - des références client différentes donnent un avertissement.
+//! - des références client différentes donnent un avertissement ;
+//! - les machines (portables) sont listées par numéro de série du poste
+//!   (`bench` de l'attestation), pour repérer un portable oublié.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -25,6 +27,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::export::safe_filename;
+use crate::layout;
 use crate::manifest::{self, SignedManifest};
 use crate::model::{Disposition, Outcome};
 use crate::sign::{self, SignedAttestation};
@@ -40,7 +43,8 @@ pub const INDEX_VERSION: u32 = 1;
 /// Un fichier d'un lot source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFile {
-    /// Nom du fichier dans le dossier du lot.
+    /// Chemin relatif dans le dossier du lot (`preuves/SEC-….json`, ou le
+    /// seul nom pour un lot à plat), séparé par `/`.
     pub name: String,
     /// Chemin d'origine.
     pub path: PathBuf,
@@ -98,11 +102,48 @@ fn find_manifest(dir: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
+/// Manifeste d'un lot livré désigné par `dir` : le dossier du lot (rangé
+/// en `groupe/`, `certificats/`, `preuves/` ou à plat, comme avant ce
+/// rangement) ou un de ses sous-dossiers.
+fn lot_manifest(dir: &Path) -> Result<Option<PathBuf>, String> {
+    find_manifest(&layout::proofs_dir(&layout::lot_root(dir)))
+}
+
+/// Fichiers d'un lot livré, sous-dossiers compris, nommés par leur chemin
+/// relatif (`preuves/SEC-….json`, ou `SEC-….json` à plat).
+fn lot_files(root: &Path, rel: &Path, files: &mut Vec<SourceFile>) -> Result<(), String> {
+    let dir = root.join(rel);
+    let entries = fs::read_dir(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || name.ends_with(".tmp") {
+            continue;
+        }
+        if path.is_dir() {
+            lot_files(root, &rel.join(&name), files)?;
+        } else if path.is_file() {
+            let sha256 = sha256_file_hex(&path).map_err(|e| format!("{} : {e}", path.display()))?;
+            let name = rel
+                .join(&name)
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            files.push(SourceFile { name, path, sha256 });
+        }
+    }
+    Ok(())
+}
+
 /// Lit et vérifie un lot clôturé : signature du manifeste, signature de
 /// chaque attestation, même clé partout, aucune attestation manquante,
 /// modifiée ou en trop.
 pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
-    let Some(manifest_path) = find_manifest(dir)? else {
+    let root = layout::lot_root(dir);
+    let dir = root.as_path();
+    let proofs = layout::proofs_dir(dir);
+    let Some(manifest_path) = find_manifest(&proofs)? else {
         return Err(format!(
             "{} : aucun manifeste de lot. Seul un lot clôturé peut être regroupé : \
              clôturez-le dans SecMet.",
@@ -118,7 +159,7 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
 
     let mut certificates = Vec::with_capacity(signed.payload.certificates.len());
     for entry in &signed.payload.certificates {
-        let path = dir.join(format!("{}.json", safe_filename(&entry.certificate_id)));
+        let path = proofs.join(format!("{}.json", safe_filename(&entry.certificate_id)));
         let text = fs::read_to_string(&path).map_err(|e| {
             format!(
                 "{} : certificat {} manquant ({e})",
@@ -144,16 +185,7 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
     }
 
     let mut files = Vec::new();
-    let entries = fs::read_dir(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !path.is_file() || name.starts_with('.') || name.ends_with(".tmp") {
-            continue;
-        }
-        let sha256 = sha256_file_hex(&path).map_err(|e| format!("{} : {e}", path.display()))?;
-        files.push(SourceFile { name, path, sha256 });
-    }
+    lot_files(dir, Path::new(""), &mut files)?;
     files.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(SourceLot {
         dir: dir.to_path_buf(),
@@ -172,13 +204,14 @@ pub struct Discovered {
     pub refused: Vec<String>,
 }
 
-/// Lots trouvés dans `dir` : le dossier lui-même s'il contient un
-/// manifeste, sinon ses sous-dossiers directs qui en contiennent un (la
+/// Lots trouvés dans `dir` : le dossier lui-même s'il porte un manifeste
+/// (à plat ou dans `preuves/`), sinon ses sous-dossiers directs qui en
+/// portent un (la
 /// partition SECMET-EXP d'une clé entière). Les sous-dossiers sans
 /// manifeste (certificats hors lot) sont ignorés.
 pub fn discover(dir: &Path) -> Discovered {
     let mut out = Discovered::default();
-    match find_manifest(dir) {
+    match lot_manifest(dir) {
         Ok(Some(_)) => {
             match load_lot(dir) {
                 Ok(lot) => out.lots.push(lot),
@@ -205,7 +238,7 @@ pub fn discover(dir: &Path) -> Discovered {
     };
     subdirs.sort();
     for sub in subdirs {
-        match find_manifest(&sub) {
+        match lot_manifest(&sub) {
             Ok(Some(_)) => match load_lot(&sub) {
                 Ok(lot) => out.lots.push(lot),
                 Err(e) => out.refused.push(e),
@@ -261,6 +294,8 @@ pub struct Totals {
     pub destroy: usize,
     /// Disques sans numéro de série (aucun dédoublonnage possible).
     pub no_serial: usize,
+    /// Machines distinctes (voir [`Grouping::machines`]).
+    pub machines: usize,
 }
 
 /// Regroupement prêt à écrire.
@@ -283,6 +318,76 @@ fn instant(a: &SignedAttestation) -> &str {
         .finished_at
         .as_deref()
         .unwrap_or(&a.payload.issued_at)
+}
+
+/// Numéros de série de poste qui n'identifient rien (valeurs d'usine des
+/// BIOS), en minuscules.
+const PLACEHOLDER_SERIALS: &[&str] = &[
+    "to be filled by o.e.m.",
+    "default string",
+    "system serial number",
+    "not specified",
+    "not applicable",
+    "none",
+    "n/a",
+    "0123456789",
+    "123456789",
+];
+
+/// Numéro de série de machine exploitable, ou `None` (vide, valeur d'usine,
+/// un seul caractère répété comme `0000000`).
+pub fn machine_serial(raw: &str) -> Option<&str> {
+    let s = raw.trim();
+    let lower = s.to_lowercase();
+    let mut chars = s.chars();
+    let first = chars.next()?;
+    if chars.all(|c| c == first) || PLACEHOLDER_SERIALS.contains(&lower.as_str()) {
+        return None;
+    }
+    Some(s)
+}
+
+/// Clé de tri « naturel » : les suites de chiffres comparées comme des
+/// nombres (`PC-9` avant `PC-10`), le reste sans casse.
+fn natural_key(s: &str) -> Vec<(u8, String)> {
+    let mut key = Vec::new();
+    let mut chars = s.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        let digit = c.is_ascii_digit();
+        let mut part = String::new();
+        while let Some(&c) = chars.peek() {
+            if c.is_ascii_digit() != digit {
+                break;
+            }
+            part.push(c.to_ascii_lowercase());
+            chars.next();
+        }
+        if digit {
+            let trimmed = part.trim_start_matches('0');
+            // Longueur d'abord : compare des nombres de toute taille.
+            key.push((1, format!("{:0>40}", trimmed)));
+        } else {
+            key.push((0, part));
+        }
+    }
+    key
+}
+
+/// Une machine (portable, poste) du regroupement : ses disques comptés.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Machine {
+    /// Constructeur.
+    pub manufacturer: String,
+    /// Modèle.
+    pub model: String,
+    /// Numéro de série exploitable, vide sinon (voir [`machine_serial`]).
+    pub serial: String,
+    /// Indices dans [`Grouping::entries`] des disques comptés.
+    pub entries: Vec<usize>,
+    /// Lots où elle apparaît, dans l'ordre des lots.
+    pub lots: Vec<usize>,
+    /// Tous ses disques comptés sont effacés avec succès.
+    pub success: bool,
 }
 
 /// Clé d'identité d'un disque : modèle et série, sans espaces de bord ni
@@ -481,7 +586,59 @@ impl Grouping {
                 t.destroy += 1;
             }
         }
+        t.machines = self.machines().len();
         t
+    }
+
+    /// Machines du regroupement, triées par numéro de série (les machines
+    /// sans numéro exploitable à la fin) : une liste à comparer à
+    /// l'inventaire pour repérer un portable oublié. Une machine est
+    /// reconnue à son numéro de série (constructeur et modèle compris),
+    /// même repassée sur une autre clé ; sans numéro, à sa session dans
+    /// son lot. Seuls les disques comptés sont rattachés (un disque repassé
+    /// l'est à la machine du passage retenu).
+    pub fn machines(&self) -> Vec<Machine> {
+        let mut index: HashMap<(String, String, String), usize> = HashMap::new();
+        let mut machines: Vec<Machine> = Vec::new();
+        for (i, e) in self.entries.iter().enumerate() {
+            if e.status != EntryStatus::Counted {
+                continue;
+            }
+            let a = &self.certificate(e).payload;
+            let serial = machine_serial(&a.bench.serial).unwrap_or_default();
+            let key = if serial.is_empty() {
+                (format!("#{}", e.lot), a.session_id.clone(), String::new())
+            } else {
+                (
+                    a.bench.manufacturer.trim().to_lowercase(),
+                    a.bench.model.trim().to_lowercase(),
+                    serial.to_lowercase(),
+                )
+            };
+            let ok = a.erasure.outcome == Outcome::Success;
+            let m = *index.entry(key).or_insert_with(|| {
+                machines.push(Machine {
+                    manufacturer: a.bench.manufacturer.trim().to_string(),
+                    model: a.bench.model.trim().to_string(),
+                    serial: serial.to_string(),
+                    entries: Vec::new(),
+                    lots: Vec::new(),
+                    success: true,
+                });
+                machines.len() - 1
+            });
+            let machine = &mut machines[m];
+            machine.entries.push(i);
+            if !machine.lots.contains(&e.lot) {
+                machine.lots.push(e.lot);
+            }
+            machine.success &= ok;
+        }
+        machines.sort_by(|a, b| {
+            (a.serial.is_empty(), natural_key(&a.serial))
+                .cmp(&(b.serial.is_empty(), natural_key(&b.serial)))
+        });
+        machines
     }
 
     /// Clés de signature distinctes.
@@ -621,6 +778,12 @@ pub struct IndexEntry {
     pub lot_id: String,
     /// Numéro de série du disque.
     pub disk_serial: String,
+    /// Numéro de série de la machine (poste ou portable), tel que signé.
+    #[serde(default)]
+    pub machine_serial: String,
+    /// Constructeur et modèle de la machine.
+    #[serde(default)]
+    pub machine_model: String,
     /// `counted` ou `redone`.
     pub status: String,
     /// Pour un disque repassé : certificat retenu.
@@ -676,6 +839,8 @@ impl Grouping {
                         certificate_id: a.certificate_id.clone(),
                         lot_id: self.lots[e.lot].lot_id().to_string(),
                         disk_serial: a.disk.serial.clone(),
+                        machine_serial: a.bench.serial.trim().to_string(),
+                        machine_model: machine_label(&a.bench.manufacturer, &a.bench.model),
                         status: status.to_string(),
                         replaced_by,
                     }
@@ -683,6 +848,33 @@ impl Grouping {
                 .collect(),
             warnings: self.warnings.clone(),
         }
+    }
+}
+
+/// « Constructeur Modèle », sans répéter le constructeur s'il ouvre déjà
+/// le modèle, en entier ou par ses initiales (« Hewlett-Packard » +
+/// « HP EliteBook 840 » → « HP EliteBook 840 »).
+pub fn machine_label(manufacturer: &str, model: &str) -> String {
+    let (maker, model) = (manufacturer.trim(), model.trim());
+    let initials: String = maker
+        .split(|c: char| !c.is_alphanumeric())
+        .filter_map(|w| w.chars().next())
+        .collect::<String>()
+        .to_lowercase();
+    let first_word = model
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    if maker.is_empty()
+        || model.to_lowercase().starts_with(&maker.to_lowercase())
+        || (initials.len() > 1 && first_word == initials)
+    {
+        model.to_string()
+    } else if model.is_empty() {
+        maker.to_string()
+    } else {
+        format!("{maker} {model}")
     }
 }
 
@@ -778,13 +970,19 @@ pub(crate) mod tests {
     ) -> PathBuf {
         let identity = SigningIdentity::from_seed(&[seed; 32]);
         let dir = root.join(lot_id);
-        fs::create_dir_all(&dir).unwrap();
+        // Rangé comme la clôture de SecMet : groupe/, certificats/, preuves/.
+        let put = |name: &str, bytes: &[u8]| {
+            let path = dir.join(layout::place(name));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        };
         let mut signed = Vec::new();
         for (i, (serial, ok, finished)) in disks.iter().enumerate() {
             let mut a = sample();
             a.certificate_id = format!("SEC-{lot_id}-{i}-sda");
             a.session_id = format!("SEC-{lot_id}-{i}");
             a.disk.serial = (*serial).into();
+            a.bench.serial = format!("PC-{serial}");
             a.erasure.finished_at = Some((*finished).into());
             a.issued_at = (*finished).into();
             if !ok {
@@ -792,15 +990,14 @@ pub(crate) mod tests {
                 a.erasure.nist_level = crate::model::NistLevel::NotClassified;
             }
             let env = identity.sign(&a).unwrap();
-            fs::write(
-                dir.join(format!("{}.json", safe_filename(&a.certificate_id))),
-                serde_json::to_string_pretty(&env).unwrap(),
-            )
-            .unwrap();
-            fs::write(dir.join(format!("{}.pdf", a.session_id)), b"%PDF session").unwrap();
+            put(
+                &format!("{}.json", safe_filename(&a.certificate_id)),
+                serde_json::to_string_pretty(&env).unwrap().as_bytes(),
+            );
+            put(&format!("{}.pdf", a.session_id), b"%PDF session");
             signed.push(env);
         }
-        fs::write(dir.join(format!("{lot_id}-lot.pdf")), b"%PDF lot").unwrap();
+        put(&format!("{lot_id}-lot.pdf"), b"%PDF lot");
         let payload = LotManifest {
             version: manifest::SCHEMA_VERSION,
             lot_id: lot_id.into(),
@@ -814,17 +1011,30 @@ pub(crate) mod tests {
             journal_sha256: "0".repeat(64),
         };
         let m = sign_manifest(&identity, &payload).unwrap();
-        fs::write(
-            dir.join(format!("{lot_id}{MANIFEST_SUFFIX}")),
-            serde_json::to_string_pretty(&m).unwrap(),
-        )
-        .unwrap();
-        fs::write(
-            dir.join(format!("cle-publique-secmet-{}.pub", identity.key_id())),
-            identity.public_key_hex(),
-        )
-        .unwrap();
+        put(
+            &format!("{lot_id}{MANIFEST_SUFFIX}"),
+            serde_json::to_string_pretty(&m).unwrap().as_bytes(),
+        );
+        put(
+            &format!("cle-publique-secmet-{}.pub", identity.key_id()),
+            identity.public_key_hex().as_bytes(),
+        );
         dir
+    }
+
+    /// Range un lot à plat, comme les livrables d'avant `groupe/`,
+    /// `certificats/`, `preuves/`.
+    pub fn flatten(dir: &Path) {
+        for sub in [
+            layout::GROUPED_DIR,
+            layout::CERTIFICATES_DIR,
+            layout::PROOFS_DIR,
+        ] {
+            for entry in fs::read_dir(dir.join(sub)).unwrap().flatten() {
+                fs::rename(entry.path(), dir.join(entry.file_name())).unwrap();
+            }
+            fs::remove_dir(dir.join(sub)).unwrap();
+        }
     }
 
     #[test]
@@ -844,13 +1054,43 @@ pub(crate) mod tests {
         assert_eq!(lot.files.len(), 5);
 
         // Attestation modifiée : signature invalide.
-        let cert = dir.join("SEC-L-A-0-sda.json");
+        let cert = dir.join("preuves").join("SEC-L-A-0-sda.json");
         let text = fs::read_to_string(&cert).unwrap();
         fs::write(&cert, text.replace("\"S1\"", "\"S2\"")).unwrap();
         assert!(load_lot(&dir).is_err());
         // Attestation retirée.
         fs::remove_file(&cert).unwrap();
         assert!(load_lot(&dir).unwrap_err().contains("manquant"));
+    }
+
+    #[test]
+    fn a_flat_lot_from_before_the_folders_still_loads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "X",
+            &[("S1", true, "2026-11-26 10:00:00")],
+        );
+        let tidy = load_lot(&dir).unwrap();
+        assert!(tidy
+            .files
+            .iter()
+            .any(|f| f.name == "preuves/L-A-manifest.json"));
+        assert!(tidy.files.iter().any(|f| f.name == "groupe/L-A-lot.pdf"));
+        // Le sous-dossier preuves/ désigné directement : le même lot.
+        let via_proofs = load_lot(&dir.join("preuves")).unwrap();
+        assert_eq!(via_proofs.dir, dir);
+        assert_eq!(via_proofs.files.len(), tidy.files.len());
+        flatten(&dir);
+        let flat = load_lot(&dir).unwrap();
+        assert_eq!(flat.files.len(), 5);
+        assert!(flat.files.iter().any(|f| f.name == "L-A-manifest.json"));
+        // Même lot à plat et rangé : même manifeste, compté une fois.
+        let g = build(vec![flat, tidy]).unwrap();
+        assert_eq!(g.lots.len(), 1);
+        assert_eq!(discover(tmp.path()).lots.len(), 1);
     }
 
     #[test]
@@ -889,6 +1129,79 @@ pub(crate) mod tests {
         assert!(found.refused.is_empty());
         // Le dossier d'un lot donné directement.
         assert_eq!(discover(&tmp.path().join("L-A")).lots.len(), 1);
+    }
+
+    #[test]
+    fn machines_are_listed_by_serial_and_a_redone_laptop_is_one_machine() {
+        let tmp = tempfile::tempdir().unwrap();
+        // PC-S1 échoue sur la clé 1, réussit sur la clé 2 ; PC-S2 et PC-S3.
+        let a = write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "Mission",
+            &[
+                ("S3", true, "2026-11-26 09:00:00"),
+                ("S1", false, "2026-11-26 10:00:00"),
+            ],
+        );
+        let b = write_lot(
+            tmp.path(),
+            2,
+            "L-B",
+            "Mission",
+            &[
+                ("S1", true, "2026-11-26 14:00:00"),
+                ("S2", true, "2026-11-26 14:30:00"),
+            ],
+        );
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()]).unwrap();
+        let machines = g.machines();
+        let serials: Vec<&str> = machines.iter().map(|m| m.serial.as_str()).collect();
+        assert_eq!(serials, ["PC-S1", "PC-S2", "PC-S3"]);
+        // Le portable repassé : une machine, rattachée au passage retenu.
+        assert_eq!(machines[0].entries.len(), 1);
+        assert_eq!(machines[0].lots, [1]);
+        assert!(machines[0].success);
+        assert_eq!(g.totals().machines, 3);
+        assert_eq!(
+            machine_label("Dell Inc.", "OptiPlex 7090"),
+            "Dell Inc. OptiPlex 7090"
+        );
+        assert_eq!(
+            machine_label("LENOVO", "Lenovo ThinkPad T14"),
+            "Lenovo ThinkPad T14"
+        );
+        assert_eq!(
+            machine_label("Hewlett-Packard", "HP EliteBook Folio 1020 G1"),
+            "HP EliteBook Folio 1020 G1"
+        );
+        assert_eq!(
+            machine_label("HP", "HP EliteBook 1030 G1"),
+            "HP EliteBook 1030 G1"
+        );
+        let index = g.index("2026-11-27 10:00:00", "test");
+        assert!(index
+            .entries
+            .iter()
+            .all(|e| e.machine_serial.starts_with("PC-")));
+    }
+
+    #[test]
+    fn factory_serials_do_not_identify_a_machine() {
+        for raw in [
+            "",
+            "  ",
+            "To Be Filled By O.E.M.",
+            "Default string",
+            "0000000",
+        ] {
+            assert_eq!(machine_serial(raw), None, "{raw:?}");
+        }
+        assert_eq!(machine_serial(" 5CG1234XYZ "), Some("5CG1234XYZ"));
+        let mut serials = ["PC-10", "pc-9", "PC-1", "PC-B2"];
+        serials.sort_by_key(|s| natural_key(s));
+        assert_eq!(serials, ["PC-1", "pc-9", "PC-10", "PC-B2"]);
     }
 
     #[test]

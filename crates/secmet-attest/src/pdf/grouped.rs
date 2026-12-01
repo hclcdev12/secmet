@@ -1,6 +1,7 @@
 //! PDF de synthèse d'un regroupement de lots ([`crate::consolidation`]) :
-//! bilan global, tableau des lots, tableau de tous les disques, liste des
-//! fichiers d'origine joints avec leurs empreintes. Quelques pages pour
+//! bilan global, tableau des lots, liste des machines (par numéro de
+//! série, pour repérer un portable oublié), tableau de tous les disques,
+//! liste des fichiers d'origine joints avec leurs empreintes. Quelques pages pour
 //! une centaine de disques ; le détail par disque reste dans les PDF et
 //! les attestations des lots, recopiés dans `sources/`.
 //!
@@ -13,7 +14,7 @@ use super::{
     LOT_CELL_SIZE, LOT_HEAD_H, LOT_LINE, MARGIN, MUTED, RED, RED_BG, RIGHT, RULE,
 };
 use super::{banner, card, rows_height, Row};
-use crate::consolidation::{EntryStatus, Grouping, Index};
+use crate::consolidation::{machine_label, EntryStatus, Grouping, Index};
 use crate::lang::{fill, Lang, Texts};
 use crate::model::Outcome;
 use crate::Result;
@@ -39,9 +40,17 @@ struct GroupTexts {
     failed: &'static str,
     redone: &'static str,
     destroy: &'static str,
+    machines: &'static str,
     lots_title: &'static str,
     lot_columns: [&'static str; 6],
+    machines_title: &'static str,
+    machines_intro: &'static str,
+    machine_columns: [&'static str; 5],
+    /// Machine sans numéro de série exploitable.
+    no_machine_serial: &'static str,
     disks_title: &'static str,
+    /// Colonne du numéro de machine (renvoi au tableau des machines).
+    machine_ref: &'static str,
     disk_columns: [&'static str; 7],
     redone_tag: &'static str,
     /// `{id}`.
@@ -78,9 +87,23 @@ const FR: GroupTexts = GroupTexts {
     failed: "Échecs",
     redone: "Repassés",
     destroy: "À détruire",
+    machines: "Machines",
     lots_title: "Lots regroupés",
     lot_columns: ["LOT", "CLÉ", "OPÉRATEUR", "CLÔTURE", "DISQUES", "LOGICIEL"],
+    machines_title: "Machines",
+    machines_intro: "Une ligne par machine, triées par numéro de série : à comparer à \
+                     l'inventaire pour repérer une machine manquante. La colonne PC du tableau \
+                     des disques renvoie à cette liste.",
+    machine_columns: [
+        "N° DE SÉRIE",
+        "CONSTRUCTEUR ET MODÈLE",
+        "DISQUES",
+        "RÉSULTAT",
+        "LOT",
+    ],
+    no_machine_serial: "non renseigné",
     disks_title: "Disques",
+    machine_ref: "PC",
     disk_columns: [
         "MODÈLE",
         "SÉRIE",
@@ -124,9 +147,23 @@ const EN: GroupTexts = GroupTexts {
     failed: "Failures",
     redone: "Redone",
     destroy: "To destroy",
+    machines: "Machines",
     lots_title: "Grouped lots",
     lot_columns: ["LOT", "KEY", "OPERATOR", "CLOSED", "DISKS", "SOFTWARE"],
+    machines_title: "Machines",
+    machines_intro: "One row per machine, sorted by serial number: compare it with the \
+                     inventory to spot a missing machine. The PC column of the disk table \
+                     refers to this list.",
+    machine_columns: [
+        "SERIAL NUMBER",
+        "MANUFACTURER AND MODEL",
+        "DISKS",
+        "RESULT",
+        "LOT",
+    ],
+    no_machine_serial: "not reported",
     disks_title: "Disks",
+    machine_ref: "PC",
     disk_columns: [
         "MODEL",
         "SERIAL",
@@ -169,6 +206,7 @@ const DE: GroupTexts = GroupTexts {
     failed: "Fehlschläge",
     redone: "Wiederholt",
     destroy: "Zu vernichten",
+    machines: "Geräte",
     lots_title: "Zusammengefasste Lose",
     lot_columns: [
         "LOS",
@@ -178,7 +216,20 @@ const DE: GroupTexts = GroupTexts {
         "DISKS",
         "SOFTWARE",
     ],
+    machines_title: "Geräte",
+    machines_intro: "Eine Zeile je Gerät, nach Seriennummer sortiert: mit dem Inventar \
+                     abgleichen, um ein fehlendes Gerät zu erkennen. Die Spalte PC der \
+                     Datenträgertabelle verweist auf diese Liste.",
+    machine_columns: [
+        "SERIENNUMMER",
+        "HERSTELLER UND MODELL",
+        "DISKS",
+        "ERGEBNIS",
+        "LOS",
+    ],
+    no_machine_serial: "nicht angegeben",
     disks_title: "Datenträger",
+    machine_ref: "PC",
     disk_columns: [
         "MODELL",
         "SERIE",
@@ -214,7 +265,10 @@ fn group_texts(lang: Lang) -> &'static GroupTexts {
 /// Lots : n°, lot, clé, opérateur, clôture, disques, logiciel.
 const LOT_W: [f64; 7] = [22.0, 80.0, 80.0, 82.0, 90.0, 42.0, 115.0];
 /// Disques : n°, modèle, série, taille, méthode, résultat, lot, certificat.
-const DISK_W: [f64; 8] = [20.0, 80.0, 76.0, 40.0, 108.0, 46.0, 70.0, 71.0];
+const DISK_W: [f64; 9] = [18.0, 20.0, 62.0, 72.0, 36.0, 104.0, 44.0, 80.0, 75.0];
+
+/// Machines : n°, série, constructeur et modèle, disques, résultat, lots.
+const MACHINE_W: [f64; 6] = [22.0, 120.0, 165.0, 46.0, 58.0, 100.0];
 /// Fichiers : chemin, empreinte.
 const FILE_W: [f64; 2] = [290.0, 221.0];
 /// Aucune colonne « résultat » colorée.
@@ -470,6 +524,7 @@ pub fn render_grouping(
         Row::new(g.keys, grouping.key_ids().len().to_string()),
     ];
     let mut right = vec![
+        Row::new(g.machines, totals.machines.to_string()),
         Row::new(g.disks, totals.disks.to_string()),
         Row::new(g.success, totals.success.to_string()).colored(GREEN),
         Row::new(g.failed, totals.failed.to_string()).colored(if totals.failed > 0 {
@@ -542,6 +597,49 @@ pub fn render_grouping(
     lot_titles.extend(g.lot_columns);
     pager.table(&lot_titles, &LOT_W, &lot_rows, NO_COL, 2);
 
+    // Machines.
+    let machines = grouping.machines();
+    let mut machine_of = vec![None; grouping.entries.len()];
+    for (m, machine) in machines.iter().enumerate() {
+        for &e in &machine.entries {
+            machine_of[e] = Some(m + 1);
+        }
+    }
+    pager.section(g.machines_title);
+    pager.paragraph(g.machines_intro, MUTED);
+    let machine_rows: Vec<LotRow> = machines
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let (result, color) = if m.success {
+                (t.lot_success, GREEN)
+            } else {
+                (t.lot_failed, RED)
+            };
+            let lots: Vec<&str> = m.lots.iter().map(|&l| grouping.lots[l].lot_id()).collect();
+            row(
+                &[
+                    (i + 1).to_string(),
+                    if m.serial.is_empty() {
+                        g.no_machine_serial.to_string()
+                    } else {
+                        m.serial.clone()
+                    },
+                    or_dash(&machine_label(&m.manufacturer, &m.model)),
+                    m.entries.len().to_string(),
+                    result.to_string(),
+                    lots.join(", "),
+                ],
+                &MACHINE_W,
+                1,
+                color,
+            )
+        })
+        .collect();
+    let mut machine_titles = vec!["#"];
+    machine_titles.extend(g.machine_columns);
+    pager.table(&machine_titles, &MACHINE_W, &machine_rows, 4, 1);
+
     // Disques.
     pager.section(g.disks_title);
     let disk_rows: Vec<LotRow> = grouping
@@ -572,6 +670,7 @@ pub fn render_grouping(
             row(
                 &[
                     (i + 1).to_string(),
+                    machine_of[i].map_or_else(|| "—".to_string(), |m| m.to_string()),
                     or_dash(&a.disk.model),
                     or_dash(&a.disk.serial),
                     or_dash(&a.disk.capacity),
@@ -581,14 +680,14 @@ pub fn render_grouping(
                     certificate,
                 ],
                 &DISK_W,
-                2,
+                3,
                 color,
             )
         })
         .collect();
-    let mut disk_titles = vec!["#"];
+    let mut disk_titles = vec!["#", g.machine_ref];
     disk_titles.extend(g.disk_columns);
-    pager.table(&disk_titles, &DISK_W, &disk_rows, 5, 2);
+    pager.table(&disk_titles, &DISK_W, &disk_rows, 6, 3);
 
     // Fichiers joints.
     pager.section(g.files_title);

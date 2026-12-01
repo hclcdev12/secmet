@@ -214,6 +214,7 @@ flowchart TB
 | **EF-33** | Mode clé (`SECMET_DATA_DIR`) : données, clé de signature et coffre ATA sur `SECMET-DATA` ; contrôle de l'horloge ; nettoyage de la clé en trois groupes, refusé tant qu'un lot est ouvert ou qu'un lot clôturé n'a pas sa copie sur l'export | `config/`, `app/`, `vault/` et `logs/system` jamais touchés par le nettoyage |
 | **EF-34** | SecMet Clé USB : vérifier la signature de la release puis l'empreinte de l'image avant toute écriture ; ne proposer que des disques amovibles de 12 Go ou plus, sans partition système montée ; compléter la GPT (copie de secours au bout de la clé) pendant l'écriture | Image non signée ou modifiée refusée ; clé démarrable avec sa table GPT complète |
 | **EF-35** | SecMet Regroupement : regrouper les lots clôturés de plusieurs clés ; refuser un lot sans manifeste, falsifié ou incomplet ; compter un disque repassé une fois (dernier succès) ; recopier les fichiers d'origine à l'identique ; synthèse PDF et index non signés (Annexe M §M.12) | Tests `consolidation` et `pdf::grouped` ; R-48, R-49 |
+| **EF-36** | Livrables rangés par type dans le dossier de chaque lot (export de la clé, dossier des certificats d'un poste) et hors lot : `groupe/` (PDF groupé), `certificats/` (PDF uniques, avec le numéro de série du portable sur la clé), `preuves/` (manifeste, attestations, JSON du lot, clé publique) ; lots livrés à plat avant la 0.6.2 toujours lus (regroupement, vérification, recopie, nettoyage), jamais déplacés | Tests `layout`, `lot::tests`, `consolidation::tests` ; R-50 |
 
 ---
 
@@ -590,6 +591,7 @@ La clé USB SecMet, les lots persistants, les mises à jour signées avec instal
 | EF-33 | `src/paths.rs`, `src/clock.rs`, `src/ui/clock_ui.rs`, `src/key_cleanup.rs`, `secmet-helper::vault` |
 | EF-34 | `crates/secmet-key-writer` (`gui`, `worker`, `gpt`, `image`, `release`) |
 | EF-35 | `secmet-attest::consolidation`, `secmet-attest::pdf::grouped`, `crates/secmet-consolidate` (`gui`, `job`, `about`) |
+| EF-36 | `secmet-attest::layout`, `src/lot.rs` (`Deliverable`, `copy_to_export`, `arrange_in_place`, `exported_manifest_present`), `src/ui/pdf_ui.rs` |
 | ENF-01 à ENF-03 | `src/pkexec_gate.rs`, `secmet-helper::polkit`, `session`, `isolation`, `secmet.policy` |
 
 ## F.B — Glossaire technique
