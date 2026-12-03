@@ -1,6 +1,9 @@
-//! Processus privilégié d'écriture (`--worker <disque> <image>`).
+//! Processus privilégié d'écriture (`--worker <disque> <image> <sha256>`).
 //!
-//! Il décompresse l'image en flux, l'écrit sur le disque ouvert en
+//! Il décompresse l'image en flux en calculant au passage l'empreinte du
+//! fichier lu, qui doit être celle vérifiée par l'interface (`<sha256>`) :
+//! un fichier remplacé entre la vérification et l'écriture est signalé,
+//! sans lecture supplémentaire. Il l'écrit sur le disque ouvert en
 //! exclusif, synchronise, vide le cache des blocs puis relit tout le
 //! contenu écrit et compare les empreintes SHA-256. Chaque étape est
 //! annoncée par une ligne JSON ([`Event`]) sur la sortie standard ; la
@@ -125,11 +128,32 @@ fn watch_stdin(cancel: Arc<AtomicBool>) {
     });
 }
 
+/// Lecteur qui calcule l'empreinte SHA-256 de tout ce qu'il lit.
+struct Hashing<R> {
+    inner: R,
+    hasher: Sha256,
+}
+
+impl<R: Read> Read for Hashing<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.hasher.update(&buf[..n]);
+        Ok(n)
+    }
+}
+
+/// Lit `reader` jusqu'au bout (fin du fichier après le flux xz) et rend
+/// l'empreinte de tout le fichier, en hexadécimal.
+fn finish_digest<R: Read>(mut reader: BufReader<Hashing<R>>) -> std::io::Result<String> {
+    std::io::copy(&mut reader, &mut std::io::sink())?;
+    Ok(secmet_attest::hex(&reader.into_inner().hasher.finalize()))
+}
+
 /// Point d'entrée de `--worker`.
-pub fn run(device: &str, image: &str) -> ExitCode {
+pub fn run(device: &str, image: &str, expected_sha256: &str) -> ExitCode {
     let cancel = Arc::new(AtomicBool::new(false));
     watch_stdin(cancel.clone());
-    match work(device, Path::new(image), &cancel) {
+    match work(device, Path::new(image), expected_sha256, &cancel) {
         Ok((sha256, written)) => {
             emit(&Event::Done { sha256, written });
             ExitCode::SUCCESS
@@ -187,7 +211,16 @@ fn is_regular_file(device: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn work(device: &str, image: &Path, cancel: &AtomicBool) -> Result<(String, u64), String> {
+fn work(
+    device: &str,
+    image: &Path,
+    expected_sha256: &str,
+    cancel: &AtomicBool,
+) -> Result<(String, u64), String> {
+    let expected_sha256 = expected_sha256.trim().to_ascii_lowercase();
+    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("empreinte de l'image vérifiée absente ou invalide".to_string());
+    }
     let file_target = is_regular_file(device);
     if !file_target && !platform::is_privileged() {
         return Err("droits insuffisants pour écrire sur le disque".to_string());
@@ -242,23 +275,37 @@ fn work(device: &str, image: &Path, cancel: &AtomicBool) -> Result<(String, u64)
         // séquentiel.
         let mut opts = DecoderOptions::default();
         opts.threads = 0;
-        let mut xz = XzReader::with_options(BufReader::with_capacity(1 << 20, src), opts);
+        // Empreinte du fichier compressé calculée pendant cette lecture,
+        // la seule : le fichier n'est pas rouvert entre les deux.
+        let hashing = Hashing {
+            inner: src,
+            hasher: Sha256::new(),
+        };
+        let mut xz = XzReader::with_options(BufReader::with_capacity(1 << 20, hashing), opts);
         loop {
             if producer_flag.load(Ordering::Relaxed) {
-                return;
+                return None;
             }
             let mut chunk = vec![0u8; CHUNK];
             match read_full(&mut xz, &mut chunk) {
-                Ok(0) => return,
+                Ok(0) => {
+                    return match finish_digest(xz.into_inner()) {
+                        Ok(d) => Some(d),
+                        Err(e) => {
+                            let _ = tx.send(Err(format!("lecture de l'image : {e}")));
+                            None
+                        }
+                    }
+                }
                 Ok(n) => {
                     chunk.truncate(n);
                     if tx.send(Ok(chunk)).is_err() {
-                        return;
+                        return None;
                     }
                 }
                 Err(e) => {
                     let _ = tx.send(Err(format!("décompression : {e}")));
-                    return;
+                    return None;
                 }
             }
         }
@@ -316,7 +363,7 @@ fn work(device: &str, image: &Path, cancel: &AtomicBool) -> Result<(String, u64)
     };
     producer_cancel.store(true, Ordering::Relaxed);
     drop(rx);
-    let _ = producer.join();
+    let source_digest = producer.join().ok().flatten();
     outcome?;
     if written != total {
         return Err(format!(
@@ -326,6 +373,17 @@ fn work(device: &str, image: &Path, cancel: &AtomicBool) -> Result<(String, u64)
         ));
     }
     let expected = secmet_attest::hex(&hasher.finalize());
+    match source_digest {
+        Some(d) if d == expected_sha256 => {}
+        Some(_) => {
+            return Err(
+                "l'image a été modifiée depuis sa vérification : la clé écrite n'est pas sûre, \
+                 recommencer avec une image vérifiée"
+                    .to_string(),
+            )
+        }
+        None => return Err("empreinte de l'image écrite non calculée".to_string()),
+    }
 
     emit(&Event::Phase {
         phase: Phase::Flush,
@@ -412,4 +470,27 @@ fn work(device: &str, image: &Path, cancel: &AtomicBool) -> Result<(String, u64)
         }
     }
     Ok((actual, written))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn digest_covers_the_whole_file_even_when_partly_consumed() {
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let mut reader = BufReader::with_capacity(
+            4096,
+            Hashing {
+                inner: &data[..],
+                hasher: Sha256::new(),
+            },
+        );
+        // Le décodeur s'arrête avant la fin (index et pied du flux xz).
+        let mut head = vec![0u8; 10_000];
+        reader.read_exact(&mut head).unwrap();
+        let digest = finish_digest(reader).unwrap();
+        assert_eq!(digest, secmet_attest::hex(&Sha256::digest(&data)));
+    }
 }

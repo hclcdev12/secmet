@@ -228,7 +228,11 @@ pub fn is_privileged() -> bool {
 /// nécessaires. Depuis une AppImage, root ne peut pas lire le montage FUSE
 /// de l'utilisateur : l'exécutable est d'abord copié dans un dossier
 /// lisible ; la copie est supprimée par l'appelant après usage.
-pub fn elevated_worker(device: &str, image: &Path) -> io::Result<(Command, Option<PathBuf>)> {
+pub fn elevated_worker(
+    device: &str,
+    image: &Path,
+    sha256: &str,
+) -> io::Result<(Command, Option<PathBuf>)> {
     let exe = std::env::current_exe()?;
     let (program, temp) = if std::env::var_os("APPIMAGE").is_some() {
         let dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -249,7 +253,7 @@ pub fn elevated_worker(device: &str, image: &Path) -> io::Result<(Command, Optio
         c.arg(&program);
         c
     };
-    cmd.arg("--worker").arg(device).arg(image);
+    cmd.arg("--worker").arg(device).arg(image).arg(sha256);
     Ok((cmd, temp))
 }
 

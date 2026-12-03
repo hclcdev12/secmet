@@ -440,7 +440,11 @@ pub fn is_privileged() -> bool {
 
 /// Processus d'écriture : le même exécutable, qui hérite des droits de
 /// l'interface (déjà élevée), sans fenêtre de console.
-pub fn elevated_worker(device: &str, image: &Path) -> io::Result<(Command, Option<PathBuf>)> {
+pub fn elevated_worker(
+    device: &str,
+    image: &Path,
+    sha256: &str,
+) -> io::Result<(Command, Option<PathBuf>)> {
     if !is_privileged() {
         return Err(io::Error::other(
             "droits d'administrateur requis : relancer l'outil en administrateur",
@@ -450,6 +454,7 @@ pub fn elevated_worker(device: &str, image: &Path) -> io::Result<(Command, Optio
     cmd.arg("--worker")
         .arg(device)
         .arg(image)
+        .arg(sha256)
         .creation_flags(CREATE_NO_WINDOW);
     Ok((cmd, None))
 }

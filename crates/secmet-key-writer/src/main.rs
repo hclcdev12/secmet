@@ -6,7 +6,7 @@
 //! argument (association de fichier, glisser sur l'icône), l'interface
 //! part directement de cette image. Le processus privilégié qui écrit
 //! réellement sur le disque est ce même exécutable relancé avec
-//! `--worker <disque> <image>` (par `pkexec` sous Linux) ; il dialogue avec
+//! `--worker <disque> <image> <sha256>` (par `pkexec` sous Linux) ; il dialogue avec
 //! l'interface par des lignes JSON sur sa sortie standard
 //! ([`worker`]) et s'arrête quand son entrée standard se ferme.
 //!
@@ -43,10 +43,10 @@ fn main() -> ExitCode {
         cli_console();
     }
     match args.get(1).map(String::as_str) {
-        Some("--worker") => match (args.get(2), args.get(3)) {
-            (Some(device), Some(image)) => worker::run(device, image),
+        Some("--worker") => match (args.get(2), args.get(3), args.get(4)) {
+            (Some(device), Some(image), Some(sha256)) => worker::run(device, image, sha256),
             _ => {
-                eprintln!("usage : secmet-key-writer --worker <disque> <image.img.xz>");
+                eprintln!("usage : secmet-key-writer --worker <disque> <image.img.xz> <sha256>");
                 ExitCode::from(2)
             }
         },

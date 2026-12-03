@@ -339,9 +339,15 @@ impl App {
         let (Some(src), Some(disk)) = (self.source.clone(), self.selected_disk().cloned()) else {
             return;
         };
+        // Empreinte vérifiée de l'image : le processus d'écriture contrôle
+        // que le fichier qu'il lit est bien celui-là.
+        let Some(sha256) = self.verified.as_ref().map(|(v, _)| v.sha256.clone()) else {
+            self.error = Some("image non vérifiée".to_string());
+            return;
+        };
         self.error = None;
         self.write_summary = None;
-        let (mut cmd, temp) = match platform::elevated_worker(&disk.path, &src.path) {
+        let (mut cmd, temp) = match platform::elevated_worker(&disk.path, &src.path, &sha256) {
             Ok(c) => c,
             Err(e) => {
                 self.error = Some(format!("lancement du processus d'écriture : {e}"));
