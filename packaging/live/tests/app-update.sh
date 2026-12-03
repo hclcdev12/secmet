@@ -57,6 +57,11 @@ echo "verify $dir $file" >> "$FAKE_CALLS"
 SH
 cat > "$BIN/dpkg-deb" <<'SH'
 #!/bin/sh
+# -f <deb> Version : contenu du paquet factice (« deb <version> »).
+if [ "$1" = -f ]; then
+    sed -n 's/^deb \(.*\)$/\1~ubuntu24.04/p' "$2"
+    exit 0
+fi
 # -x <deb> / : note le paquet « déployé » ; échoue si <dir>/FAIL existe.
 echo "$2" >> "$FAKE_DEPLOYED"
 [ ! -f "$(dirname "$2")/FAIL" ]
@@ -76,7 +81,7 @@ setup() {
     export FAKE_INSTALLED="$1"; shift
     for v in "$@"; do
         mkdir -p "$T/data/app/$v"
-        printf 'deb' > "$T/data/app/$v/secmet_${v}.ubuntu24.04_amd64.deb"
+        printf 'deb %s\n' "$v" > "$T/data/app/$v/secmet_${v}.ubuntu24.04_amd64.deb"
     done
     export FAKE_CALLS="$T/calls" FAKE_DEPLOYED="$T/deployed" FAKE_LOGGER="$T/logger" FAKE_MOUNTED=1
     export FAKE_TRUST="$T/trust"
@@ -249,6 +254,30 @@ setup 0.3.9 0.3.10
 run "$T/two-keys"
 check "deux clés passées" "2" "$(wc -l < "$FAKE_TRUST" | tr -d ' ')"
 check "déploie 0.3.10 avec deux clés" "0.3.10" "$(deployed)"
+
+echo "# retour en arrière : ancienne version signée recopiée dans un dossier plus récent"
+setup 0.3.9 0.3.10
+mkdir -p "$T/data/app/9.9.9"
+printf 'deb 0.3.8\n' > "$T/data/app/9.9.9/secmet_0.3.8.ubuntu24.04_amd64.deb"
+run
+check "9.9.9 écarté, 0.3.10 déployée" "0.3.10" "$(deployed)"
+has "journal : nom ne correspond pas" "dossier app/9.9.9 : le paquet ne porte pas la version 9.9.9, ignoré"
+
+echo "# retour en arrière : paquet renommé dont le contrôle annonce une autre version"
+setup 0.3.9 0.3.10
+mkdir -p "$T/data/app/9.9.9"
+printf 'deb 0.3.8\n' > "$T/data/app/9.9.9/secmet_9.9.9.ubuntu24.04_amd64.deb"
+run
+check "9.9.9 écarté, 0.3.10 déployée" "0.3.10" "$(deployed)"
+has "journal : version du paquet" "version 9.9.9 : le paquet annonce 0.3.8, ignoré"
+
+echo "# dossier au nom invalide ignoré"
+setup 0.3.9 0.3.10
+mkdir -p "$T/data/app/9*"
+printf 'deb 0.3.10\n' > "$T/data/app/9*/secmet_9*.ubuntu24.04_amd64.deb"
+run
+check "déploie 0.3.10" "0.3.10" "$(deployed)"
+has "journal : nom invalide" "nom de version invalide, ignoré"
 
 echo "# partition non montée : sortie silencieuse"
 setup 0.3.7 0.3.10

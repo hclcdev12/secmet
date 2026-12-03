@@ -2,7 +2,9 @@
 # Clé SecMet (Annexe N, §N.6) : au démarrage, installe la version de SecMet
 # conservée sur la partition de données par le bouton « Installer la mise
 # à jour » (app/<version>/), si elle est plus récente que celle de l'image
-# et si ses signatures sont valides (clé de version). La précédente version
+# et si ses signatures sont valides (clé de version). Le paquet doit porter
+# la version de son dossier, dans son nom (signé) et dans son contrôle :
+# pas de retour en arrière par une ancienne version signée renommée. La précédente version
 # reste comme repli ; en cas d'échec, l'image garde sa version.
 #
 # Lot ouvert (décision D14) : un lot de portée « machines » survit aux
@@ -65,8 +67,26 @@ done
 for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
     dir="$STORE/$version"
     [ -d "$dir" ] || continue
-    deb=$(ls "$dir"/secmet_*.deb 2>/dev/null | head -1)
-    [ -n "$deb" ] || continue
+    # Nom de dossier = version annoncée : rien d'autre qu'une version
+    # Debian (pas de caractère de motif ni d'espace).
+    case "$version" in
+        [0-9]*) ;;
+        *) logger -t secmet-app-update "dossier app/$version : nom de version invalide, ignoré"; continue ;;
+    esac
+    case "$version" in
+        *[!0-9A-Za-z.+~-]*) logger -t secmet-app-update "dossier app/$version : nom de version invalide, ignoré"; continue ;;
+    esac
+    # Le paquet doit porter la version du dossier (secmet_<version>.<distro>_amd64.deb).
+    # Son nom est couvert par SHA256SUMS signé : une ancienne version signée
+    # recopiée dans un dossier plus récent (retour en arrière) ne s'y trouve
+    # pas sous ce nom et est écartée.
+    deb=$(ls "$dir"/secmet_"$version".*_amd64.deb 2>/dev/null | head -1)
+    if [ -z "$deb" ]; then
+        if ls "$dir"/secmet_*.deb >/dev/null 2>&1; then
+            logger -t secmet-app-update "dossier app/$version : le paquet ne porte pas la version $version, ignoré"
+        fi
+        continue
+    fi
     if ! dpkg --compare-versions "$version" gt "$installed"; then
         logger -t secmet-app-update "version $version pas plus récente que $installed : rien à faire"
         exit 0
@@ -81,6 +101,12 @@ for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
     tv=$(date +%s)
     if ! secmet-release verify "$dir" "$@" --file "$(basename "$deb")" >/dev/null 2>&1; then
         logger -t secmet-app-update "version $version : signature ou empreinte invalide, ignorée"
+        continue
+    fi
+    # Version inscrite dans le paquet lui-même : même règle, par sécurité.
+    pkgver=$(dpkg-deb -f "$deb" Version 2>/dev/null | sed 's/~.*//')
+    if [ "$pkgver" != "$version" ]; then
+        logger -t secmet-app-update "version $version : le paquet annonce ${pkgver:-une version illisible}, ignoré"
         continue
     fi
     logger -t secmet-app-update "version $version : signature et empreinte vérifiées ($(( $(date +%s) - tv )) s)"
