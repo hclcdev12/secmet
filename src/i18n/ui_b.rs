@@ -169,6 +169,11 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
     ("Échec", "Failed", "Fehlgeschlagen"),
     ("Échec effacement {disk}", "Erasure failed: {disk}", "Löschung fehlgeschlagen: {disk}"),
     (
+        "Partie visible effacée, mais zone cachée du disque hors d'atteinte : effacement non certifié.\n\n{detail}\n\n{verdict}",
+        "Visible area erased, but a hidden area of the disk is out of reach: erasure not certified.\n\n{detail}\n\n{verdict}",
+        "Sichtbarer Bereich gelöscht, aber ein verborgener Bereich des Datenträgers ist nicht erreichbar: Löschung nicht zertifiziert.\n\n{detail}\n\n{verdict}",
+    ),
+    (
         "Aucune étape du plan n'a abouti.\n\n{detail}\n\n{verdict}",
         "No step of the plan succeeded.\n\n{detail}\n\n{verdict}",
         "Kein Schritt des Plans war erfolgreich.\n\n{detail}\n\n{verdict}",
@@ -343,6 +348,11 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "⚠ Disque système non identifié : la racine n'a pas pu être rattachée à un disque local (média live ou ZFS). Le disque système n'est protégé que par le verrou exclusif du noyau : vérifiez la sélection avant de lancer un effacement.",
         "⚠ System disk not identified: the root file system could not be traced to a local disk (live media or ZFS). The system disk is protected only by the kernel's exclusive lock: check the selection before starting an erase.",
         "⚠ Systemdatenträger nicht erkannt: Das Wurzeldateisystem konnte keinem lokalen Datenträger zugeordnet werden (Live-Medium oder ZFS). Der Systemdatenträger ist nur durch die exklusive Sperre des Kernels geschützt: Prüfen Sie die Auswahl, bevor Sie ein Löschen starten.",
+    ),
+    (
+        " — zone cachée (HPA/DCO) hors d'atteinte : effacement non certifiable",
+        " — hidden area (HPA/DCO) out of reach: erasure cannot be certified",
+        " — verborgener Bereich (HPA/DCO) nicht erreichbar: Löschung nicht zertifizierbar",
     ),
     (
         " — autres espaces de noms du contrôleur non couverts",

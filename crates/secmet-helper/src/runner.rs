@@ -906,6 +906,21 @@ pub fn run_plan(
         }
     }
     report.seconds = started.elapsed().as_secs();
+    // Zone cachée hors d'atteinte : la partie visible est effacée, pas le
+    // disque ; aucune catégorie n'est revendiquée.
+    if report.outcome == Outcome::Success
+        && plan
+            .notes
+            .contains(&secmet_core::engine::PlanNote::HiddenAreaRemains)
+    {
+        report.outcome = Outcome::Failed;
+        report.achieved_level = None;
+        sink.emit(Event::Log {
+            message: "zone cachée du disque (HPA ou DCO) hors d'atteinte : partie visible \
+                      effacée, effacement non certifié"
+                .to_string(),
+        });
+    }
     // Verdict final : arrêt avant la première étape compris.
     let verdict = if traces.is_empty() && report.outcome == Outcome::Cancelled {
         FinalVerdict::cancelled()
@@ -1235,6 +1250,36 @@ mod tests {
             Some("CanaryNotWritten")
         );
         assert_ne!(report.achieved_level.as_deref(), Some("Purge"));
+    }
+
+    #[test]
+    fn a_remaining_hidden_area_leaves_the_erase_uncertified() {
+        // DCO (ou HPA que le disque refuse de retirer) : la partie visible
+        // est effacée et vérifiée, mais aucune catégorie n'est revendiquée.
+        let mut target = caps(false, false);
+        if let Some(ata) = target.ata.as_mut() {
+            ata.hidden = secmet_core::taxonomy::HiddenArea {
+                visible_sectors: BLOCKS,
+                native_sectors: Some(BLOCKS),
+                factory_sectors: Some(BLOCKS + 2048),
+            };
+        }
+        let mut plan = plan_for(&target, Preferences::default());
+        small_sampling(&mut plan);
+        let mut disk = MemoryDisk::new(512, BLOCKS, 0x42);
+        let report = run_plan(
+            &mut disk,
+            &plan,
+            &seed(),
+            &JobHandle::new(),
+            &mut Vec::new(),
+        );
+        assert_eq!(report.outcome, Outcome::Failed, "{report:?}");
+        assert_eq!(report.achieved_level, None);
+        assert_eq!(report.steps.len(), 1, "pas de repli inutile");
+        assert_eq!(report.steps[0].outcome, Outcome::Success);
+        assert_eq!(report.disposition, "destroy_required");
+        assert_eq!(report.disposition_reasons, ["HiddenAreaNotErased"]);
     }
 
     #[test]

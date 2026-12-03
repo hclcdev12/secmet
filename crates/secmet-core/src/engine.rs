@@ -221,6 +221,10 @@ pub enum PlanNote {
     /// ne porte que sur celui ouvert (Format NVM sans FNA bit 1, écriture
     /// hôte) : les autres namespaces restent à traiter.
     NvmeOtherNamespacesUntouched,
+    /// Une zone cachée ATA (HPA que le disque refuse de retirer, ou DCO)
+    /// subsiste : aucune étape ne l'atteint avec certitude, l'effacement
+    /// ne peut être certifié (verdict « zone cachée non effacée »).
+    HiddenAreaRemains,
 }
 
 /// Raison de recommander la destruction physique après l'effacement.
@@ -422,6 +426,9 @@ pub fn decide(
             .any(|s| !s.whole_controller)
     {
         notes.push(PlanNote::NvmeOtherNamespacesUntouched);
+    }
+    if target.ata.is_some_and(|a| a.hidden.present()) {
+        notes.push(PlanNote::HiddenAreaRemains);
     }
 
     Ok(Verdict::Ready(Box::new(ErasePlan {
@@ -762,6 +769,46 @@ mod tests {
             }),
             ..base(MediaType::Hdd, Transport::Sata)
         }
+    }
+
+    #[test]
+    fn hidden_areas_are_measured_and_noted_in_the_plan() {
+        use crate::taxonomy::HiddenArea;
+        let area = HiddenArea {
+            visible_sectors: 1000,
+            native_sectors: Some(1200),
+            factory_sectors: Some(1500),
+        };
+        assert_eq!((area.hpa_sectors(), area.dco_sectors()), (200, 300));
+        assert!(area.present());
+        // Lectures impossibles (pont USB, DCO gelé) : rien n'est supposé.
+        let unknown = HiddenArea {
+            visible_sectors: 1000,
+            ..HiddenArea::default()
+        };
+        assert!(!unknown.present());
+        let mut target = sata_hdd();
+        let p = ready(
+            decide(
+                &target,
+                &Policy::nist_800_88_rev1(),
+                &Preferences::default(),
+            )
+            .unwrap(),
+        );
+        assert!(!p.notes.contains(&PlanNote::HiddenAreaRemains));
+        if let Some(ata) = target.ata.as_mut() {
+            ata.hidden = area;
+        }
+        let p = ready(
+            decide(
+                &target,
+                &Policy::nist_800_88_rev1(),
+                &Preferences::default(),
+            )
+            .unwrap(),
+        );
+        assert!(p.notes.contains(&PlanNote::HiddenAreaRemains));
     }
 
     fn ready(verdict: Verdict) -> ErasePlan {

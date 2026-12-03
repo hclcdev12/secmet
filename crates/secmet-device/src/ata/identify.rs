@@ -72,6 +72,10 @@ pub struct IdentifyDevice {
     pub media: Media,
     /// Mot 83 bit 10 : adressage 48 bits.
     pub lba48: bool,
+    /// Mot 82 bit 10 : Host Protected Area feature set supporté.
+    pub hpa_supported: bool,
+    /// Mot 83 bit 11 : Device Configuration Overlay feature set supporté.
+    pub dco_supported: bool,
     /// Mot 169 bit 0 : DATA SET MANAGEMENT (TRIM) supporté.
     pub trim_supported: bool,
     /// Mot 82 bit 0 / mot 85 bit 0.
@@ -191,6 +195,8 @@ pub fn decode(data: &[u8]) -> Result<IdentifyDevice, DecodeError> {
         capacity_bytes: sectors.saturating_mul(u64::from(logical_sector_bytes)),
         media,
         lba48,
+        hpa_supported: bit(82, 10),
+        dco_supported: bit(83, 11),
         trim_supported: bit(169, 0),
         smart_supported: bit(82, 0),
         smart_enabled: bit(85, 0),

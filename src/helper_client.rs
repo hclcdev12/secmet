@@ -654,6 +654,9 @@ pub struct PlanView {
 /// Code de la limite « autres namespaces NVMe non couverts ».
 pub const NOTE_NVME_OTHER_NAMESPACES: &str = "NvmeOtherNamespacesUntouched";
 
+/// Code de la limite « zone cachée ATA (HPA/DCO) hors d'atteinte ».
+pub const NOTE_HIDDEN_AREA: &str = "HiddenAreaRemains";
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct VerdictView {
     pub state: String,

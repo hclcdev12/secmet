@@ -116,6 +116,9 @@ pub enum DispositionReason {
     Blocked,
     /// Cible protégée (système, montée, swap, membre d'un volume).
     Protected,
+    /// Zone cachée ATA (HPA non retirable, DCO) laissée hors de
+    /// l'effacement : des données peuvent y subsister.
+    HiddenAreaNotErased,
 }
 
 impl DispositionReason {
@@ -260,6 +263,18 @@ pub fn classify_run(plan: &ErasePlan, steps: &[StepTrace]) -> FinalVerdict {
         .map(|r| DispositionReason::Health(*r))
         .collect();
     let last = steps.last().map(|s| s.outcome);
+    // Zone cachée hors d'atteinte : la partie visible a pu être effacée,
+    // mais pas le disque. Aucune catégorie, aucune voie logicielle dans
+    // SecMet (règle 2) ; un arrêt reste un arrêt.
+    if plan
+        .notes
+        .contains(&crate::engine::PlanNote::HiddenAreaRemains)
+        && !matches!(last, Some(StepOutcome::Cancelled))
+    {
+        let mut reasons = health;
+        reasons.push(DispositionReason::HiddenAreaNotErased);
+        return FinalVerdict::new(Disposition::DestroyRequired, reasons);
+    }
     match last {
         Some(StepOutcome::Success) => classify_success(plan, steps, health),
         Some(StepOutcome::Cancelled) => {
@@ -412,6 +427,45 @@ mod tests {
 
     fn trace(method: EraseMethod, outcome: StepOutcome) -> StepTrace {
         StepTrace { method, outcome }
+    }
+
+    fn with_hidden(
+        mut target: TargetCapabilities,
+        native: u64,
+        factory: u64,
+    ) -> TargetCapabilities {
+        let mut ata = target.ata.unwrap_or_default();
+        ata.hidden = crate::taxonomy::HiddenArea {
+            visible_sectors: target.block_count,
+            native_sectors: Some(native),
+            factory_sectors: Some(factory),
+        };
+        target.ata = Some(ata);
+        target
+    }
+
+    #[test]
+    fn a_remaining_hidden_area_is_never_certified() {
+        // HPA non retirée (BIOS qui verrouille SET MAX) : la partie visible
+        // est effacée, le disque ne l'est pas.
+        let hpa = with_hidden(sata_hdd(), 1_200_000, 1_200_000);
+        let p = plan(&hpa);
+        let v = classify_run(&p, &[trace(host(), StepOutcome::Success)]);
+        assert_eq!(v.disposition, Disposition::DestroyRequired);
+        assert_eq!(v.reasons, [DispositionReason::HiddenAreaNotErased]);
+        // DCO seul, sur un échec aussi.
+        let dco = with_hidden(sata_ssd_sanitize(), 1_000_000, 1_100_000);
+        let p = plan(&dco);
+        let v = classify_run(&p, &[trace(host(), StepOutcome::Failed(None))]);
+        assert_eq!(v.disposition, Disposition::DestroyRequired);
+        assert!(v.reasons.contains(&DispositionReason::HiddenAreaNotErased));
+        // Un arrêt reste à relancer.
+        let v = classify_run(&p, &[trace(host(), StepOutcome::Cancelled)]);
+        assert_eq!(v.disposition, Disposition::Retry);
+        // Capacités égales : rien de caché, verdict ordinaire.
+        let clean = with_hidden(sata_hdd(), 1_000_000, 1_000_000);
+        let v = classify_run(&plan(&clean), &[trace(host(), StepOutcome::Success)]);
+        assert_eq!(v.disposition, Disposition::Reusable);
     }
 
     #[test]

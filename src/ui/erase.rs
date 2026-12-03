@@ -741,11 +741,22 @@ pub(super) fn launch_erase_operations_with_passes(
                             };
                             logger::log_disk_result(&disk_name, false, &detail);
                             update_job_state(&job_states_clone, &disk_name, state, &detail);
+                            // Zone cachée hors d'atteinte : l'étape a abouti
+                            // sur la partie visible, le disque n'est pas certifié.
+                            let headline = if report
+                                .disposition_reasons
+                                .iter()
+                                .any(|r| r == "HiddenAreaNotErased")
+                            {
+                                "Partie visible effacée, mais zone cachée du disque hors d'atteinte : effacement non certifié.\n\n{detail}\n\n{verdict}"
+                            } else {
+                                "Aucune étape du plan n'a abouti.\n\n{detail}\n\n{verdict}"
+                            };
                             show_error_dialog(
                                 &window_clone,
                                 &trf("Échec effacement {disk}", &[("disk", &disk_name)]),
                                 &trf(
-                                    "Aucune étape du plan n'a abouti.\n\n{detail}\n\n{verdict}",
+                                    headline,
                                     &[
                                         ("detail", &detail),
                                         ("verdict", &disposition_sentence(&report)),

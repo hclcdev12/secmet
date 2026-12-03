@@ -205,6 +205,38 @@ pub struct NvmeCaps {
     pub read_only: bool,
 }
 
+/// Zones cachées d'un disque ATA, en secteurs : Host Protected Area (HPA)
+/// et Device Configuration Overlay (DCO). Ni une écriture hôte ni, selon
+/// le fabricant, une commande firmware ne les atteint.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct HiddenArea {
+    /// Capacité vue par l'hôte (IDENTIFY).
+    pub visible_sectors: u64,
+    /// Capacité native (READ NATIVE MAX ADDRESS + 1), si lue.
+    pub native_sectors: Option<u64>,
+    /// Capacité d'usine (DEVICE CONFIGURATION IDENTIFY), si lue.
+    pub factory_sectors: Option<u64>,
+}
+
+impl HiddenArea {
+    /// Secteurs masqués par un HPA.
+    pub fn hpa_sectors(&self) -> u64 {
+        self.native_sectors
+            .map_or(0, |n| n.saturating_sub(self.visible_sectors))
+    }
+
+    /// Secteurs masqués par un DCO (au-delà de la capacité native).
+    pub fn dco_sectors(&self) -> u64 {
+        let native = self.native_sectors.unwrap_or(self.visible_sectors);
+        self.factory_sectors.map_or(0, |f| f.saturating_sub(native))
+    }
+
+    /// Une zone cachée subsiste.
+    pub fn present(&self) -> bool {
+        self.hpa_sectors() > 0 || self.dco_sectors() > 0
+    }
+}
+
 /// Capacités et état ATA.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct AtaCaps {
@@ -236,6 +268,8 @@ pub struct AtaCaps {
     pub security_erase_minutes: Option<u32>,
     /// Estimation pour l'enhanced erase, en minutes.
     pub enhanced_erase_minutes: Option<u32>,
+    /// Zones cachées (HPA, DCO).
+    pub hidden: HiddenArea,
 }
 
 /// Protections système : si l'une est vraie, la cible est refusée.

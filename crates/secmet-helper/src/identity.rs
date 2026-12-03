@@ -396,7 +396,23 @@ fn inspect_ata(
                 .collect(),
         });
     }
-    caps.ata = Some(from_device::ata_caps(&identify, sanitize));
+    // Zones cachées : capacité native (HPA) et d'usine (DCO). Une lecture
+    // refusée (pont USB, DCO gelé par le BIOS) laisse la valeur inconnue :
+    // rien n'est supposé.
+    let hidden = secmet_core::taxonomy::HiddenArea {
+        visible_sectors: identify.sectors,
+        native_sectors: if identify.hpa_supported {
+            ata.native_max_sectors(identify.lba48).ok()
+        } else {
+            None
+        },
+        factory_sectors: if identify.dco_supported {
+            ata.dco_identify().ok().map(|d| d.factory_sectors)
+        } else {
+            None
+        },
+    };
+    caps.ata = Some(from_device::ata_caps(&identify, sanitize, hidden));
     caps.health = from_device::ata_health(smart_status, smart_attributes);
     // Mot 217 non rapporté (disques anciens) : garder la classification
     // sysfs (`rotational`) plutôt que « inconnu », qui appliquerait les règles

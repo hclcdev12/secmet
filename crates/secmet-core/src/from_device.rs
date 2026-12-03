@@ -74,7 +74,11 @@ impl From<NvmeSanitizeState> for SanitizeState {
 
 /// Capacités ATA depuis IDENTIFY et, si le Sanitize feature set est
 /// supporté, SANITIZE STATUS EXT.
-pub fn ata_caps(identify: &IdentifyDevice, sanitize: Option<AtaSanitizeStatus>) -> AtaCaps {
+pub fn ata_caps(
+    identify: &IdentifyDevice,
+    sanitize: Option<AtaSanitizeStatus>,
+    hidden: crate::taxonomy::HiddenArea,
+) -> AtaCaps {
     AtaCaps {
         sanitize_supported: identify.sanitize.supported,
         sanitize_block_erase: identify.sanitize.block_erase,
@@ -90,6 +94,7 @@ pub fn ata_caps(identify: &IdentifyDevice, sanitize: Option<AtaSanitizeStatus>) 
         enhanced_erase_supported: identify.security.enhanced_erase,
         security_erase_minutes: identify.security_erase_minutes,
         enhanced_erase_minutes: identify.enhanced_erase_minutes,
+        hidden,
     }
 }
 

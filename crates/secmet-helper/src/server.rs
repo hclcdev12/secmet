@@ -860,6 +860,8 @@ fn disk_view(scan: &Scan) -> Value {
             "enhanced_erase_supported": a.enhanced_erase_supported,
             "security_erase_minutes": a.security_erase_minutes,
             "enhanced_erase_minutes": a.enhanced_erase_minutes,
+            "hpa_sectors": a.hidden.hpa_sectors(),
+            "dco_sectors": a.hidden.dco_sectors(),
         })),
         "nvme": caps.nvme.map(|n| json!({
             "sanitize_block_erase": n.sanitize_block_erase,

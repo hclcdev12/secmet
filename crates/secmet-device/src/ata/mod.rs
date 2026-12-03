@@ -15,6 +15,7 @@
 //! Construction des CDB et lecture des registres de retour sont pures et
 //! testées ; l'envoi passe par [`crate::sys::sg_io`].
 
+pub mod hidden;
 pub mod identify;
 pub mod security;
 pub mod smart;
@@ -57,6 +58,14 @@ pub const CMD_SECURITY_ERASE_UNIT: u8 = 0xf4;
 pub const CMD_SECURITY_FREEZE_LOCK: u8 = 0xf5;
 /// SECURITY DISABLE PASSWORD.
 pub const CMD_SECURITY_DISABLE_PASSWORD: u8 = 0xf6;
+/// READ NATIVE MAX ADDRESS EXT (48 bits).
+pub const CMD_READ_NATIVE_MAX_EXT: u8 = 0x27;
+/// READ NATIVE MAX ADDRESS (28 bits).
+pub const CMD_READ_NATIVE_MAX: u8 = 0xf8;
+/// DEVICE CONFIGURATION OVERLAY.
+pub const CMD_DEVICE_CONFIGURATION: u8 = 0xb1;
+/// Feature DEVICE CONFIGURATION IDENTIFY.
+const DCO_IDENTIFY: u16 = 0xc2;
 
 /// Features SMART et signature (LBA Mid 4Fh, LBA High C2h).
 const SMART_READ_DATA: u16 = 0xd0;
@@ -623,6 +632,39 @@ pub fn sanitize_antifreeze_lock() -> AtaCommand {
     )
 }
 
+/// READ NATIVE MAX ADDRESS (EXT si `lba48`) : la dernière LBA native
+/// revient dans les registres.
+pub fn read_native_max(lba48: bool) -> AtaCommand {
+    AtaCommand {
+        command: if lba48 {
+            CMD_READ_NATIVE_MAX_EXT
+        } else {
+            CMD_READ_NATIVE_MAX
+        },
+        features: 0,
+        count: 0,
+        lba: 0,
+        device: 0x40,
+        extend: lba48,
+        transfer: Transfer::None,
+        timeout_ms: SHORT_TIMEOUT_MS,
+    }
+}
+
+/// DEVICE CONFIGURATION IDENTIFY : un secteur en entrée.
+pub fn dco_identify() -> AtaCommand {
+    AtaCommand {
+        command: CMD_DEVICE_CONFIGURATION,
+        features: DCO_IDENTIFY,
+        count: 1,
+        lba: 0,
+        device: 0x40,
+        extend: false,
+        transfer: Transfer::In(1),
+        timeout_ms: SHORT_TIMEOUT_MS,
+    }
+}
+
 /// Commande non-data générique (SECURITY ERASE PREPARE, FREEZE LOCK).
 fn non_data(command: u8) -> AtaCommand {
     AtaCommand {
@@ -829,6 +871,28 @@ impl<'a> AtaDevice<'a> {
         Ok(identify::decode(&completion.data)?)
     }
 
+    /// Capacité native en secteurs (READ NATIVE MAX ADDRESS + 1) : au-delà
+    /// de la capacité d'IDENTIFY, un HPA est posé.
+    pub fn native_max_sectors(&self, lba48: bool) -> Result<u64> {
+        let completion = self.run(&read_native_max(lba48), None)?;
+        let registers = completion.registers.ok_or(DeviceError::Unsupported(
+            "READ NATIVE MAX ADDRESS sans registres (SATL muet)",
+        ))?;
+        let lba = if lba48 {
+            registers.lba
+        } else {
+            // 28 bits : LBA 27:24 dans les bits 3:0 du registre Device.
+            (registers.lba & 0x00ff_ffff) | (u64::from(registers.device & 0x0f) << 24)
+        };
+        Ok(lba + 1)
+    }
+
+    /// DEVICE CONFIGURATION IDENTIFY, décodé.
+    pub fn dco_identify(&self) -> Result<hidden::DcoIdentify> {
+        let completion = self.run(&dco_identify(), None)?;
+        Ok(hidden::decode_dco(&completion.data)?)
+    }
+
     /// SMART RETURN STATUS.
     pub fn smart_status(&self) -> Result<SmartStatus> {
         let completion = self.run(&smart_return_status(), None)?;
@@ -1008,6 +1072,22 @@ fn sense_key_name(key: u8) -> &'static str {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+    #[test]
+    fn hidden_area_commands() {
+        let read = super::read_native_max(true);
+        assert_eq!(read.command, 0x27);
+        assert!(read.extend);
+        assert_eq!(
+            super::cdb16(&read)[2],
+            0x20,
+            "CK_COND : registres en retour"
+        );
+        let dco = super::dco_identify();
+        assert_eq!(
+            (dco.command, dco.features, dco.transfer),
+            (0xb1, 0xc2, super::Transfer::In(1))
+        );
+    }
 
     #[test]
     fn identify_device_cdb16() {

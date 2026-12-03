@@ -322,6 +322,15 @@ impl Disk {
                 {
                     text.push_str(&tr(" — autres espaces de noms du contrôleur non couverts"));
                 }
+                if plan
+                    .notes
+                    .iter()
+                    .any(|n| n == helper_client::NOTE_HIDDEN_AREA)
+                {
+                    text.push_str(&tr(
+                        " — zone cachée (HPA/DCO) hors d'atteinte : effacement non certifiable",
+                    ));
+                }
                 if !plan.recommend_destroy.is_empty() {
                     text.push_str(&tr(
                         " — destruction physique recommandée après effacement (état du disque)",
