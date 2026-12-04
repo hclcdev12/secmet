@@ -1,12 +1,29 @@
 // Clé USB SecMet : l'opérateur (session locale active) peut monter des
-// partitions amovibles, gérer le réseau et éteindre le poste sans mot de
+// supports amovibles, gérer le réseau et éteindre le poste sans mot de
 // passe. Les opérations sur disque de SecMet (com.secmet.pkexec.helper)
 // gardent leur mot de passe : règle volontairement absente ici.
+//
+// udisks2 (audit du 2026-12-01, point 10) : seuls les gestes courants sur
+// un support amovible passent sans mot de passe. Les variantes « -system »
+// (disque interne), « -other-seat », l'accès direct (open-device), le
+// formatage et les partitions (modify-device), ATA Secure Erase, NVMe
+// Sanitize/Format, etc. retombent sur la politique d'udisks : mot de passe
+// de la clé. Un programme de la session ne peut plus écrire un disque
+// interne sans lui, ni hors de SecMet et de sa trace dans le lot.
+// Démonter ce qu'on a monté soi-même ne demande aucune autorisation.
+// La partition SECMET-DATA est montée au démarrage par fstab, hors udisks.
+var UDISKS_REMOVABLE = [
+    "org.freedesktop.udisks2.filesystem-mount",
+    "org.freedesktop.udisks2.encrypted-unlock",
+    "org.freedesktop.udisks2.eject-media",
+    "org.freedesktop.udisks2.power-off-drive"
+];
+
 polkit.addRule(function(action, subject) {
     if (!subject.local || !subject.active || !subject.isInGroup("secmet")) {
         return polkit.Result.NOT_HANDLED;
     }
-    if (action.id.indexOf("org.freedesktop.udisks2.") === 0 ||
+    if (UDISKS_REMOVABLE.indexOf(action.id) >= 0 ||
         action.id.indexOf("org.freedesktop.NetworkManager.") === 0 ||
         action.id.indexOf("org.freedesktop.login1.") === 0) {
         return polkit.Result.YES;
