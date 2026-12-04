@@ -1,6 +1,6 @@
 # Contexte développeur SecMet
 
-Notes courtes pour travailler sur le dépôt (v0.6.3).
+Notes courtes pour travailler sur le dépôt (v0.6.4).
 
 ## Workspace Cargo
 
