@@ -603,6 +603,54 @@ fn now_stamp() -> String {
     crate::clock::stamp()
 }
 
+/// Identifiant de la forme `L-AAAAMMJJ-XXXX` (chiffres, majuscules) :
+/// celle de [`new_lot_id`].
+pub fn is_valid_lot_id(id: &str) -> bool {
+    let Some(rest) = id
+        .strip_prefix(LOT_ID_PREFIX)
+        .and_then(|r| r.strip_prefix('-'))
+    else {
+        return false;
+    };
+    let Some((date, suffix)) = rest.split_once('-') else {
+        return false;
+    };
+    date.len() == 8
+        && date.bytes().all(|b| b.is_ascii_digit())
+        && suffix.len() == 4
+        && suffix
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// Nom de fichier simple, sans dossier : ni séparateur, ni `.`/`..`, ni NUL.
+fn is_plain_file_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+/// Les champs de `lot.json` qui servent à former des chemins (identifiant :
+/// dossier du lot, d'archive et d'export ; fichiers des certificats) ont la
+/// forme que SecMet leur donne : un `lot.json` modifié ne peut pas faire
+/// lire ou écrire hors du lot (audit du 2026-12-01).
+fn check_paths(state: &LotState, dir: &Path) -> Result<(), String> {
+    if !is_valid_lot_id(&state.id) {
+        return Err(format!("identifiant de lot invalide « {} »", state.id));
+    }
+    if dir.file_name().and_then(|n| n.to_str()) != Some(state.id.as_str()) {
+        return Err(format!(
+            "le lot {} n'est pas dans son dossier ({})",
+            state.id,
+            dir.display()
+        ));
+    }
+    for r in state.entries.iter().flat_map(|e| &e.certificates) {
+        if !is_plain_file_name(&r.file) {
+            return Err(format!("nom de certificat invalide « {} »", r.file));
+        }
+    }
+    Ok(())
+}
+
 /// Nouvel identifiant `L-AAAAMMJJ-XXXX`.
 pub fn new_lot_id() -> String {
     let suffix: String = rand::thread_rng()
@@ -721,6 +769,7 @@ impl Lot {
                 state.version
             ));
         }
+        check_paths(&state, dir).map_err(|e| format!("{} : {e}", path.display()))?;
         Ok(Lot {
             dir: dir.to_path_buf(),
             state,
@@ -1415,6 +1464,63 @@ mod tests {
         assert_eq!(export_beside(&other_only, data, disk, is_export), None);
         // Données introuvables : rien.
         assert_eq!(export_beside(&[], data, disk, is_export), None);
+    }
+
+    #[test]
+    fn lot_json_fields_used_as_paths_are_checked_on_load() {
+        assert!(is_valid_lot_id("L-20261204-7QX2"));
+        assert!(is_valid_lot_id(&new_lot_id()));
+        for bad in [
+            "",
+            "L-2026120-ABCD",
+            "L-20261204-abcd",
+            "L-20261204-AB/C",
+            "../L-20261204-ABCD",
+            "X-20261204-ABCD",
+        ] {
+            assert!(!is_valid_lot_id(bad), "{bad}");
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("lots");
+        let mut lot = Lot::open(&root, "Jean", "", "secmet 0.6.4", LotScope::Machines).unwrap();
+        let e = lot
+            .start_machine(machine("PC1"), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        lot.finish_machine(e, EntryStatus::Finished, vec![cert("SEC-1-sda")])
+            .unwrap();
+        let file = lot.dir().join(LOT_FILE);
+        let good = fs::read_to_string(&file).unwrap();
+        assert!(Lot::load(lot.dir()).is_ok());
+
+        let id = lot.id().to_string();
+        let mut state: LotState = serde_json::from_str(&good).unwrap();
+        state.id = "../../evil".into();
+        fs::write(&file, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+        assert!(Lot::load(lot.dir())
+            .unwrap_err()
+            .contains("identifiant de lot invalide"));
+
+        // Identifiant bien formé, mais celui d'un autre dossier.
+        state.id = "L-20000101-AAAA".into();
+        fs::write(&file, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+        assert!(Lot::load(lot.dir())
+            .unwrap_err()
+            .contains("pas dans son dossier"));
+
+        state.id = id;
+        for bad in ["../../../etc/passwd", "a/b.json", "..", ""] {
+            state.entries[0].certificates[0].file = bad.into();
+            fs::write(&file, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+            assert!(
+                Lot::load(lot.dir())
+                    .unwrap_err()
+                    .contains("nom de certificat invalide"),
+                "{bad}"
+            );
+        }
+        fs::write(&file, &good).unwrap();
+        assert!(Lot::load(lot.dir()).is_ok());
     }
 
     #[test]
