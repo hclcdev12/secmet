@@ -102,10 +102,11 @@ live-test: ## Démarre la clé virtuelle dans QEMU (UEFI OVMF)
 live-check: ## Contrôle QEMU de la mise à jour au démarrage de la clé (dist/live et un .deb requis, 5 min)
 	@./packaging/live/qemu-check.sh
 
-test-live-scripts: ## Test des scripts de démarrage de la clé (mise à jour, auto-contrôle, partitions de la clé ; doublures, sans QEMU)
+test-live-scripts: ## Test des scripts de démarrage de la clé (mise à jour, auto-contrôle, partitions de la clé, agrandissement de l'export ; doublures, sans QEMU)
 	@./packaging/live/tests/app-update.sh
 	@./packaging/live/tests/image-check.sh
 	@./packaging/live/tests/key-mounts.sh
+	@./packaging/live/tests/first-boot.sh
 
 test-docs: ## Test de la documentation installée (install-docs.sh, check-installed-docs.sh)
 	@./packaging/tests/install-docs.sh
@@ -135,6 +136,7 @@ test: deps ## Lance les tests unitaires
 	@./packaging/live/tests/app-update.sh
 	@./packaging/live/tests/image-check.sh
 	@./packaging/live/tests/key-mounts.sh
+	@./packaging/live/tests/first-boot.sh
 	@./packaging/tests/install-docs.sh
 
 .DEFAULT_GOAL := help

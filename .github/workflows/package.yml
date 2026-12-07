@@ -589,6 +589,7 @@ jobs:
           ./packaging/live/tests/app-update.sh
           ./packaging/live/tests/image-check.sh
           ./packaging/live/tests/key-mounts.sh
+          ./packaging/live/tests/first-boot.sh
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

@@ -90,6 +90,7 @@ jobs:
           ./packaging/live/tests/app-update.sh
           ./packaging/live/tests/image-check.sh
           ./packaging/live/tests/key-mounts.sh
+          ./packaging/live/tests/first-boot.sh
       - name: Documentation installée (install-docs.sh, contrôle et cas refusés)
         run: ./packaging/tests/install-docs.sh
 

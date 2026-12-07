@@ -10,7 +10,8 @@
 #      (image plus petite que la clé) et la partition d'export est vide.
 # Sinon, rien n'est touché. Idempotent (tourne à chaque démarrage).
 set -u
-DATA=/media/secmet-data
+# SECMET_FIRST_BOOT_DATA : tests seulement (packaging/live/tests/first-boot.sh).
+DATA=${SECMET_FIRST_BOOT_DATA:-/media/secmet-data}
 KEY="$DATA/config/attestation-key.hex"
 if mountpoint -q "$DATA" && [ ! -f "$KEY" ] && command -v secmet-release >/dev/null 2>&1; then
     mkdir -p "$DATA/config"
@@ -43,16 +44,31 @@ END=$(sfdisk -l -o Device,End "$DISK" 2>/dev/null | awk -v d="$EXP" '$1==d {prin
 # Marge : moins de 64 Mio libres après l'export → rien à faire.
 GAP=$((DISK_SECTORS - END))
 [ "$GAP" -gt 131072 ] || exit 0
-# Partition d'export non vide → on ne touche à rien.
-MNT=$(mktemp -d)
-if mount -o ro "$EXP" "$MNT" 2>/dev/null; then
-    FILES=$(find "$MNT" -mindepth 1 -not -name 'System Volume Information' -not -path '*/System Volume Information/*' | head -1)
+# Partition d'export non vide, ou illisible → on ne touche à rien. Elle est
+# d'ordinaire déjà montée par fstab : on regarde dans ce montage. La remonter
+# en lecture seule à côté échouait (« sdb3: Can't mount, would change RO
+# state ») et la vérification était alors sautée : une clé dont l'export
+# avait reçu des fichiers avant son premier démarrage (sous Windows, par
+# exemple) aurait été reformatée (recette 0.6.6, réserve 7).
+LOOK=$(findmnt -rn -o TARGET --source "$EXP" 2>/dev/null | head -1)
+MNT=
+if [ -z "$LOOK" ]; then
+    MNT=$(mktemp -d)
+    if ! mount -o ro "$EXP" "$MNT" 2>/dev/null; then
+        rmdir "$MNT"
+        logger -t secmet-first-boot "export illisible ($EXP), pas d'agrandissement"
+        exit 0
+    fi
+    LOOK=$MNT
+fi
+# Premier niveau seulement ; une erreur de lecture compte comme du contenu.
+TOP=$(find "$LOOK" -mindepth 1 -maxdepth 1 ! -name 'System Volume Information' 2>/dev/null) \
+    || TOP="(lecture impossible)"
+if [ -n "$MNT" ]; then
     umount "$MNT"
     rmdir "$MNT"
-    [ -z "$FILES" ] || { logger -t secmet-first-boot "export non vide, pas d'agrandissement"; exit 0; }
-else
-    rmdir "$MNT"
 fi
+[ -z "$TOP" ] || { logger -t secmet-first-boot "export non vide, pas d'agrandissement"; exit 0; }
 logger -t secmet-first-boot "agrandissement de la partition d'export ($EXP) : $((GAP / 2048)) Mio libres"
 # En-tête GPT de secours replacé en fin de disque, puis partition étendue.
 # sfdisk -N ne change que la partition 3 : les attributs GPT des partitions

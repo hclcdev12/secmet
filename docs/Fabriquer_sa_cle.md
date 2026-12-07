@@ -61,7 +61,7 @@ Brancher la clé sur le PC à traiter, l'allumer et choisir la clé dans le menu
 
 Ce premier démarrage fait deux choses de plus, une seule fois, en quelques secondes :
 
-1. **La partition d'export `SECMET-EXP` est agrandie** jusqu'au bout de la clé (l'image n'en contient qu'1 Go). C'est elle qui reçoit les livrables des lots clôturés, lisibles sous Windows.
+1. **La partition d'export `SECMET-EXP` est agrandie** jusqu'au bout de la clé (l'image n'en contient qu'1 Go), si elle est vide : un fichier déposé avant le premier démarrage, par exemple depuis Windows, est conservé et la partition garde 1 Go. C'est elle qui reçoit les livrables des lots clôturés, lisibles sous Windows.
 2. **La clé de signature des certificats est créée** sur la clé. Chaque clé USB a la sienne, propre et unique : l'image publiée n'en contient aucune. Son identifiant (`key_id`, 16 caractères) figure sur chaque certificat PDF produit (« Clé de signature … identifiant … ») et dans le journal `logs/system/` de la partition de données ; sa clé publique est dans `config/attestation-key.pub`. C'est cet identifiant que le client enregistre comme clé de confiance pour vérifier les certificats ([Annexe M §M.6](Annexes/Annexe_M_cle_live_lots.md)).
 
 Les démarrages suivants sont ordinaires : la clé garde ses lots, ses certificats et sa clé de signature d'un poste à l'autre.
