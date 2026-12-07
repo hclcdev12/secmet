@@ -280,12 +280,19 @@ pub fn clear_session() {
 /// disques déjà connus sont remis à zéro et les nouveaux ajoutés. Un disque
 /// lancé sans « Rafraîchir » après une première passe figure ainsi toujours
 /// dans le certificat.
+///
+/// Exception : relancer un disque déjà effacé **avec succès** dans cette
+/// session (fenêtre reconstruite par un changement de langue, par exemple)
+/// ouvre une nouvelle session. Garder la même aurait redonné le même
+/// identifiant de certificat à une seconde opération et écrasé le PDF et
+/// l'attestation de la première.
 pub fn ensure_session_for_disks(disks: &[Disk]) {
-    if current_session().is_none() {
+    let names: Vec<String> = disks.iter().map(|d| d.name.clone()).collect();
+    let fresh = current_session().is_none_or(|s| relaunches_a_success(&s, &names));
+    if fresh {
         begin_session_from_disks(disks);
         return;
     }
-    let names: Vec<String> = disks.iter().map(|d| d.name.clone()).collect();
     reset_disks_for_retry(&names);
     if let Ok(mut guard) = session_mutex().lock() {
         if let Some(session) = guard.as_mut() {
@@ -296,6 +303,14 @@ pub fn ensure_session_for_disks(disks: &[Disk]) {
             }
         }
     }
+}
+
+/// Un des disques à lancer a déjà réussi dans `session`.
+fn relaunches_a_success(session: &SessionReport, disk_names: &[String]) -> bool {
+    session
+        .disks
+        .iter()
+        .any(|d| d.is_success() && disk_names.contains(&d.disk_name))
 }
 
 pub fn reset_disks_for_retry(disk_names: &[String]) {
@@ -678,6 +693,18 @@ pub(crate) mod tests {
             }],
             seconds: 12,
         }
+    }
+
+    #[test]
+    fn relaunching_a_succeeded_disk_needs_a_new_session() {
+        let session = session_with(vec![record("sda", true), record("sdb", false)]);
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Disque certifié relancé : nouvel identifiant de certificat.
+        assert!(relaunches_a_success(&session, &names(&["sda"])));
+        assert!(relaunches_a_success(&session, &names(&["sdc", "sda"])));
+        // Relance d'un échec, ou disque nouveau : même session.
+        assert!(!relaunches_a_success(&session, &names(&["sdb"])));
+        assert!(!relaunches_a_success(&session, &names(&["sdc"])));
     }
 
     #[test]
