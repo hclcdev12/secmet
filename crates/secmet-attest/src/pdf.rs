@@ -383,12 +383,37 @@ pub struct DocumentInfo {
     pub created: String,
 }
 
+/// Date PDF (`D:AAAAMMJJHHmmSS+HH'mm'`). Les horodatages SecMet sont en
+/// heure locale sans fuseau : le décalage est celui du fuseau du poste qui
+/// rend le PDF à cette date (heure d'été comprise). Sans lui, les
+/// visionneuses lisaient l'heure comme UTC et l'affichaient décalée.
 fn pdf_date(text: &str) -> String {
+    let offset = chrono::NaiveDateTime::parse_from_str(text.trim(), "%Y-%m-%d %H:%M:%S")
+        .ok()
+        .and_then(|naive| {
+            use chrono::{Offset, TimeZone};
+            chrono::Local
+                .from_local_datetime(&naive)
+                .earliest()
+                .map(|dt| dt.offset().fix().local_minus_utc())
+        });
+    pdf_date_with_offset(text, offset)
+}
+
+fn pdf_date_with_offset(text: &str, offset_secs: Option<i32>) -> String {
     let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
-    if digits.len() >= 14 {
-        format!("D:{}", &digits[..14])
-    } else {
-        String::new()
+    if digits.len() < 14 {
+        return String::new();
+    }
+    let base = format!("D:{}", &digits[..14]);
+    match offset_secs {
+        Some(0) => format!("{base}Z"),
+        Some(secs) => {
+            let sign = if secs < 0 { '-' } else { '+' };
+            let minutes = secs.unsigned_abs() / 60;
+            format!("{base}{sign}{:02}'{:02}'", minutes / 60, minutes % 60)
+        }
+        None => base,
     }
 }
 
@@ -1929,7 +1954,7 @@ mod tests {
         // Info en UTF-16BE (BOM FEFF) : « C » = 0043, « J » = 004A.
         assert!(text.contains("/Title <FEFF0043006500720074"));
         assert!(text.contains("/Author <FEFF004A00650061006E"));
-        assert!(text.contains("/CreationDate (D:20261008113000)"));
+        assert!(text.contains("/CreationDate (D:20261008113000"));
         assert!(text.contains("SN0000"));
         assert!(text.contains("PURGE"));
         assert!(text.contains("/F3"), "Courier pour les empreintes");
@@ -2085,6 +2110,29 @@ mod tests {
     }
 
     #[test]
+    fn pdf_dates_carry_the_utc_offset() {
+        let at = "2026-12-07 14:38:57";
+        assert_eq!(
+            pdf_date_with_offset(at, Some(3600)),
+            "D:20261207143857+01'00'"
+        );
+        assert_eq!(
+            pdf_date_with_offset(at, Some(7200)),
+            "D:20261207143857+02'00'"
+        );
+        assert_eq!(
+            pdf_date_with_offset(at, Some(-16200)),
+            "D:20261207143857-04'30'"
+        );
+        assert_eq!(pdf_date_with_offset(at, Some(0)), "D:20261207143857Z");
+        assert_eq!(pdf_date_with_offset(at, None), "D:20261207143857");
+        assert_eq!(pdf_date_with_offset("illisible", Some(3600)), "");
+        // Horodatage SecMet valide : le fuseau du poste est toujours ajouté.
+        let local = pdf_date(at);
+        assert!(local.len() > "D:20261207143857".len(), "{local}");
+    }
+
+    #[test]
     fn closed_lot_always_has_its_summary_even_for_one_machine() {
         let id = SigningIdentity::from_seed(&[6u8; 32]);
         let one = vec![RenderedCertificate::new(id.sign(&sample()).unwrap()).unwrap()];
@@ -2105,7 +2153,7 @@ mod tests {
         // « Généré le » et métadonnées : la clôture, pas le premier
         // certificat (2026-10-08 dans `sample`).
         assert!(contains(&lot, b"03/11/2026"));
-        assert!(String::from_utf8_lossy(&lot).contains("/CreationDate (D:20261103180000)"));
+        assert!(String::from_utf8_lossy(&lot).contains("/CreationDate (D:20261103180000"));
         assert!(!contains(&grouped, b"03/11/2026"));
     }
 

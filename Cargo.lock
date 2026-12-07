@@ -3097,6 +3097,7 @@ dependencies = [
 name = "secmet-attest"
 version = "0.6.7"
 dependencies = [
+ "chrono",
  "ed25519-dalek",
  "flate2",
  "qrcode",

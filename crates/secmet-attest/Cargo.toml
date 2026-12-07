@@ -19,6 +19,7 @@ name = "secmet-release"
 path = "src/bin/secmet-release.rs"
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ed25519-dalek = { version = "3", features = ["zeroize"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 qrcode = { version = "0.14", default-features = false }
