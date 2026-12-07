@@ -197,6 +197,14 @@ XKBVARIANT=""
 XKBOPTIONS=""
 BACKSPACE="guess"
 KB_EOF
+# Consoles texte (Ctrl+Alt+F2, console de dépannage) : keyboard-setup charge
+# au démarrage le cache de /etc/console-setup, créé à l'installation de
+# keyboard-configuration avec la disposition par défaut (us). Sans ce
+# recalcul, le bureau était en AZERTY et les consoles en QWERTY (recette
+# 0.6.6, réserve 3). Contrôle : la touche A d'un clavier AZERTY (code 16).
+in_chroot setupcon --force --save-only
+zcat "$ROOTFS"/etc/console-setup/cached_*.kmap.gz | grep -E '^keycode +16 = \+U\+0061 ' >/dev/null \
+    || { echo "cache clavier des consoles : disposition fr absente" >&2; exit 1; }
 ln -sf /usr/share/zoneinfo/Europe/Paris "$ROOTFS/etc/localtime"
 echo "Europe/Paris" > "$ROOTFS/etc/timezone"
 
@@ -305,7 +313,7 @@ in_chroot systemctl enable NetworkManager lightdm systemd-timesyncd secmet-journ
 in_chroot systemctl set-default graphical.target >/dev/null 2>&1 || true
 # Police de la console texte : 9 s au démarrage (setfont échoue cinq fois
 # avec ce noyau) pour un poste graphique ; la disposition clavier des
-# consoles reste assurée par keyboard-setup.
+# consoles reste assurée par keyboard-setup (cache recalculé ci-dessus).
 in_chroot systemctl mask console-setup.service >/dev/null 2>&1 || true
 # Minuteries sans objet sur un système en mémoire (apt, man-db, fstrim,
 # e2scrub, motd) : du travail disque et réseau au démarrage pour rien.
