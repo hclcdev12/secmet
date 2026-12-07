@@ -1552,12 +1552,16 @@ fn lot_period(certs: &[RenderedCertificate], t: &Texts) -> String {
 
 /// Pages de synthèse d'un lot : en-tête, bandeau, cartes « Machine &
 /// équipement » et « Session », tableau des disques (paginé), attestations.
+///
+/// `generated_at` : date affichée « Généré le » (clôture du lot) ; sans
+/// elle, celle du premier certificat.
 pub fn summary_pages(
     certs: &[RenderedCertificate],
     logo: (u32, u32),
     lot_id: &str,
     total_pages: usize,
     lang: Lang,
+    generated_at: Option<&str>,
 ) -> Vec<Canvas> {
     let t = lang.texts();
     let success = certs
@@ -1601,7 +1605,7 @@ pub fn summary_pages(
             &fill(title, &counts),
             &subtitle,
             t.generated_on,
-            &display_date(&first.issued_at, t),
+            &display_date(generated_at.unwrap_or(&first.issued_at), t),
         );
         if page_index == 0 {
             let half = (CONTENT_W - GAP) / 2.0;
@@ -1694,19 +1698,23 @@ pub fn render_with_logo(
     logo_jpeg: &[u8],
     lang: Lang,
 ) -> Result<Vec<u8>> {
-    render_impl(certs, lot_id, logo_jpeg, lang, false)
+    render_impl(certs, lot_id, logo_jpeg, lang, false, None)
 }
 
 /// PDF d'un lot clôturé (Annexe M) : la synthèse de lot (identifiant,
 /// tableau) est toujours présente, même pour une seule machine, car c'est
 /// elle qui porte l'identifiant du lot et renvoie au manifeste.
+///
+/// `closed_at` : date de clôture, affichée « Généré le » et portée par les
+/// métadonnées du PDF.
 pub fn render_lot(
     certs: &[RenderedCertificate],
     lot_id: &str,
     logo_jpeg: &[u8],
     lang: Lang,
+    closed_at: &str,
 ) -> Result<Vec<u8>> {
-    render_impl(certs, Some(lot_id), logo_jpeg, lang, true)
+    render_impl(certs, Some(lot_id), logo_jpeg, lang, true, Some(closed_at))
 }
 
 fn render_impl(
@@ -1715,6 +1723,7 @@ fn render_impl(
     logo_jpeg: &[u8],
     lang: Lang,
     force_summary: bool,
+    generated_at: Option<&str>,
 ) -> Result<Vec<u8>> {
     let t = lang.texts();
     let (logo_jpeg, logo) = match jpeg_dimensions(logo_jpeg) {
@@ -1745,7 +1754,7 @@ fn render_impl(
         let lot = lot_id
             .map(str::to_string)
             .unwrap_or_else(|| format!("{}-lot", certs[0].signed.payload.session_id));
-        pages.extend(summary_pages(certs, logo, &lot, total, lang));
+        pages.extend(summary_pages(certs, logo, &lot, total, lang, generated_at));
         pages.extend(destruction_pages(
             certs,
             &slip_rows,
@@ -1769,7 +1778,7 @@ fn render_impl(
             None => fill(t.doc_title_session, &[("id", &first.session_id)]),
         },
         author: first.operator.clone(),
-        created: first.issued_at.clone(),
+        created: generated_at.unwrap_or(&first.issued_at).to_string(),
     };
     Ok(assemble_with_logo(&pages, &info, logo_jpeg))
 }
@@ -2080,12 +2089,24 @@ mod tests {
         let id = SigningIdentity::from_seed(&[6u8; 32]);
         let one = vec![RenderedCertificate::new(id.sign(&sample()).unwrap()).unwrap()];
         let grouped = render(&one, Some("SEC-TEST-0001-lot")).unwrap();
-        let lot = render_lot(&one, "L-20261030-TEST", LOGO_JPEG, Lang::Fr).unwrap();
+        let lot = render_lot(
+            &one,
+            "L-20261030-TEST",
+            LOGO_JPEG,
+            Lang::Fr,
+            "2026-11-03 18:00:00",
+        )
+        .unwrap();
         // Mode groupé classique : un seul certificat → pas de synthèse.
         assert!(!String::from_utf8_lossy(&grouped).contains("SEC-TEST-0001-lot)"));
         // Lot clôturé : la synthèse porte l'identifiant du lot.
         assert!(String::from_utf8_lossy(&lot).contains("L-20261030-TEST"));
         assert!(lot.len() > grouped.len());
+        // « Généré le » et métadonnées : la clôture, pas le premier
+        // certificat (2026-10-08 dans `sample`).
+        assert!(contains(&lot, b"03/11/2026"));
+        assert!(String::from_utf8_lossy(&lot).contains("/CreationDate (D:20261103180000)"));
+        assert!(!contains(&grouped, b"03/11/2026"));
     }
 
     #[test]
@@ -2112,7 +2133,14 @@ mod tests {
                 RenderedCertificate::new(id.sign(&a).unwrap()).unwrap()
             })
             .collect();
-        let pdf = render_lot(&certs, "L-20261103-SLIP", LOGO_JPEG, Lang::Fr).unwrap();
+        let pdf = render_lot(
+            &certs,
+            "L-20261103-SLIP",
+            LOGO_JPEG,
+            Lang::Fr,
+            "2026-11-03 18:00:00",
+        )
+        .unwrap();
         check_structure(&pdf);
         // Synthèse + bordereau + trois certificats.
         assert_eq!(page_count(&pdf), 1 + 1 + 3);
@@ -2121,11 +2149,25 @@ mod tests {
         assert!(contains(&pdf, b"SLIP0002"));
         // Sans support à détruire : pas de bordereau.
         let fine = rendered(2);
-        let pdf = render_lot(&fine, "L-20261103-FINE", LOGO_JPEG, Lang::Fr).unwrap();
+        let pdf = render_lot(
+            &fine,
+            "L-20261103-FINE",
+            LOGO_JPEG,
+            Lang::Fr,
+            "2026-11-03 18:00:00",
+        )
+        .unwrap();
         assert_eq!(page_count(&pdf), 1 + 2);
         assert!(!contains(&pdf, b"BORDEREAU"));
         for lang in Lang::ALL {
-            let pdf = render_lot(&certs, "L-20261103-SLIP", LOGO_JPEG, lang).unwrap();
+            let pdf = render_lot(
+                &certs,
+                "L-20261103-SLIP",
+                LOGO_JPEG,
+                lang,
+                "2026-11-03 18:00:00",
+            )
+            .unwrap();
             check_structure(&pdf);
             assert_eq!(page_count(&pdf), 5, "{lang:?}");
         }

@@ -123,6 +123,7 @@ pub fn export_signed_lot(
     lot_id: &str,
     logo_jpeg: Option<&[u8]>,
     lang: Lang,
+    closed_at: &str,
 ) -> Result<Exported> {
     if signed.is_empty() {
         return Err(AttestError::Invalid("aucun certificat à exporter".into()));
@@ -132,7 +133,13 @@ pub fn export_signed_lot(
         sign::verify(envelope, &[])?;
         rendered.push(RenderedCertificate::new(envelope.clone())?);
     }
-    let bytes = pdf::render_lot(&rendered, lot_id, logo_jpeg.unwrap_or(pdf::LOGO_JPEG), lang)?;
+    let bytes = pdf::render_lot(
+        &rendered,
+        lot_id,
+        logo_jpeg.unwrap_or(pdf::LOGO_JPEG),
+        lang,
+        closed_at,
+    )?;
     fs::create_dir_all(dir).map_err(|e| AttestError::io(dir.display().to_string(), e))?;
     let pdf_path = dir.join(pdf_file);
     write_atomic(&pdf_path, &bytes)?;

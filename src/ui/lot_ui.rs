@@ -814,6 +814,8 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
         }
         let identity = certificate::signing_identity()?;
         let lot_id = lot.id().to_string();
+        // Une seule date de clôture : « Généré le » du PDF et manifeste.
+        let closed_at = crate::clock::stamp();
         let exported = export::export_signed_lot(
             &dir,
             &format!("{lot_id}-lot.pdf"),
@@ -821,6 +823,7 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
             &lot_id,
             pdf_logo::current_jpeg().as_deref(),
             certificate::pdf_lang(i18n::current()),
+            &closed_at,
         )
         .map_err(|e| e.to_string())?;
         let s = lot.state().clone();
@@ -830,7 +833,7 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
             operator: s.operator,
             reference: s.reference,
             opened_at: s.opened_at,
-            closed_at: crate::clock::stamp(),
+            closed_at,
             software: certificate::software_line(),
             machines: lot.machines_count(),
             certificates: signed
