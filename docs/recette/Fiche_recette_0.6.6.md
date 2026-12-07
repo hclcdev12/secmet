@@ -34,7 +34,7 @@ Chaque scénario de l'Annexe C est rejoué sur la version 0.6.6 et reçoit un r�
 
 | N° | Scénario | Contrôle automatique | Essai réel | Résultat | Date | Preuve, remarques |
 |---|---|---|---|---|---|---|
-| R-01 | Installation du `.deb` sur un poste vierge | `.deb` installés dans `debian:12` et `debian:13` (publication) | Banc | ⏳ | | |
+| R-01 | Installation du `.deb` sur un poste vierge | `.deb` installés dans `debian:12` et `debian:13` (publication) | Banc | ✅ | 2026-12-07 | QEMU, même poste après R-18 : `apt-get install ./secmet_0.6.7.ubuntu24.04_amd64.deb` (Debian 13) → `pkexec` setuid, policy, entrée de menu `secmet.desktop` (Système), TestDisk recommandé installé ; lancement par l'entrée de menu (`exo-open`) sans erreur, inventaire. Poste non vierge au sens strict (système de la clé) ; installation sur conteneurs `debian:12` et `debian:13` vierges : CI de publication |
 | R-02 | Effacement d'un HDD USB par écriture hôte | — | Banc | ✅ | 2026-12-07 | QEMU : disque USB 1,1 Go, écriture hôte (NIST Clear, 1 passe + zéros), relecture 1002 blocs, 0 anomalie ; le banc n'a pas de disque USB |
 | R-03 | Effacement d'un SSD SATA interne (firmware) | — | Banc (SK hynix) | ✅ | 2026-12-07 | Banc : SK hynix SC210, ATA Security Erase enhanced, relecture OK, certificat `SEC-20261207-6WKI-sdc` |
 | R-04 | Effacement du disque système refusé | filtre des disques (tests) | Banc | ✅ | 2026-12-07 | QEMU : la clé de démarrage est listée INDISPONIBLE « utilisé par le système (monté) » ; le banc démarre en réseau, sans disque système |
@@ -42,11 +42,11 @@ Chaque scénario de l'Annexe C est rejoué sur la version 0.6.6 et reçoit un r�
 | R-06 | Arrêt d'un effacement par écriture hôte | — | Banc | ✅ | 2026-12-07 | QEMU : arrêt à mi-parcours → ARRÊTÉ, « Vérification : non effectuée (interrompu) », entrée du lot en échec |
 | R-07a | Certificat PDF individuel | rendu PDF et attestations (tests) | Banc | ✅ | 2026-12-07 | Banc : `SEC-20261207-6WKI.pdf` (synthèse + une page par disque, QR), JSON signés vérifiés par `secmet-verify` |
 | R-07b | Certificat PDF groupé (lot) | lot, manifeste (tests) | Banc | ⚠️ | 2026-12-07 | QEMU : lot `L-20261207-UWDY`, PDF de 5 pages (4 disques, 3 machines) ; banc, mode lot : `L-20261207-TYOI` (allemand), manifeste vérifié ; réserve 5 |
-| R-08 | Migration de `~/.shred_graphique_logs/` | — | Banc | ⏳ | | |
+| R-08 | Migration de `~/.shred_graphique_logs/` | — | Banc | ✅ | 2026-12-07 | Banc, 0.6.7, cas « fusion » (`~/.secmet_logs` existant) : ancien dossier préparé (session, rapport JSON, PDF) ; au lancement « Migration des logs : OK », données sous `~/.secmet_logs`, chemins et noms réécrits dans le JSON, ancien dossier sauvegardé en `~/.shred_graphique_logs.bak`. Cas « renommage » couvert par les tests. Fichiers de test retirés ensuite |
 | R-09 | Logo dans l'application et le PDF | — | Banc | ✅ | 2026-12-07 | Logo SecMet dans la fenêtre et en tête de chaque page du PDF (banc et clé) |
 | R-10 | PDF d'un sous-ensemble de disques | — | Banc | ✅ | 2026-12-07 | Banc : PDF de sda et sdc seulement, sdb décoché |
 | R-11 | Vérification par relecture | — | Banc | ✅ | 2026-12-07 | Banc et QEMU : relecture de 1002 à 1003 blocs, 0 anomalie, aucune signature résiduelle, sur chaque disque |
-| R-12 | Lancement sans bit setuid sur `pkexec` | — | Banc | ⏳ | | |
+| R-12 | Lancement sans bit setuid sur `pkexec` | — | Banc | ⚠️ | 2026-12-07 | QEMU, `.deb` 0.6.7, `chmod u-s /usr/bin/pkexec` : SecMet refuse de démarrer, mais le message (« pkexec … n'a pas le bit setuid root requis », correctifs `make fix-pkexec`, `chmod u+s`) ne va que sur la sortie d'erreur : lancé depuis le menu, l'application se ferme sans rien afficher (réserve 11). Bit remis ensuite |
 | R-17 | `secmet-verify` hors ligne | signature, clé inconnue, altération (tests) | Banc | ✅ | 2026-12-07 | Certificat réel du banc : clé inconnue → code 1, `--trust` clé ou key_id → 0, numéro de série modifié → INVALIDE |
 
 ## C.2 Scénarios souhaitables
@@ -54,15 +54,15 @@ Chaque scénario de l'Annexe C est rejoué sur la version 0.6.6 et reçoit un r�
 | N° | Scénario | Contrôle automatique | Essai réel | Résultat | Date | Preuve, remarques |
 |---|---|---|---|---|---|---|
 | R-13 | Dégeler un SSD SATA (mise en veille) | — | Matériel (portable) | ⏳ | | |
-| R-04b | `ExecutePlan` direct au helper, disque système | refus `HostsSystem` (tests du helper) | Banc | ⏳ | | |
+| R-04b | `ExecutePlan` direct au helper, disque système | refus `HostsSystem` (tests du helper) | Banc | ✅ | 2026-12-07 | QEMU, client de test parlant directement au helper 0.6.7 (`Authenticate`, `ScanDevice`, `ExecutePlan`) sur la clé elle-même (`/dev/sdb`, système) : verdict « refused (Mounted) », `ExecutePlan` avec l'identité exacte refusé « périphérique occupé : O_EXCL refusé », aucune écriture. `HostsSystem` non posé sur média live (même cause que la réserve 6) : la protection passe par le montage et le verrou exclusif |
 | R-14 | SSD USB : écriture hôte, réserve « pont USB » | — | Matériel (SSD USB) | ⏳ | | |
-| R-15 | Poste sans `hdparm`, `nvme-cli`, `smartmontools` | accès natifs (tests) | QEMU (clé) | ⏳ | | |
+| R-15 | Poste sans `hdparm`, `nvme-cli`, `smartmontools` | accès natifs (tests) | QEMU (clé) | ✅ | 2026-12-07 | Banc, 0.6.7, `hdparm` et `smartctl` retirés temporairement (`nvme-cli` absent) : inventaire, fenêtre SMART complète (attributs, santé 96 %), effacement ATA Security Erase enhanced du SSD (1003 blocs relus, 0 anomalie). La clé USB ne contient aucun des trois outils (liste des paquets de l'image). NVMe : pas de disque NVMe au banc |
 | R-16 | Validation TestDisk | — | Banc | ✅ | 2026-12-07 | QEMU : sda et disque USB ; banc : SSD SK hynix ; « aucune partition ou structure récupérable » après effacement |
-| R-18 | Premier lancement de l'AppImage sans composant | — | QEMU (poste vierge) | ⏳ | | |
+| R-18 | Premier lancement de l'AppImage sans composant | — | QEMU (poste vierge) | ✅ | 2026-12-07 | QEMU, clé (Debian 13) dont `secmet` et `testdisk` ont été retirés, AppImage 0.6.7 publiée : dialogue « Installation de SecMet » (première utilisation, composant système), un mot de passe, helper + policy + TestDisk embarqué (`/usr/lib/secmet/`) installés, inventaire affiché, TestDisk actif ; second lancement : plus de dialogue d'installation, seule l'autorisation habituelle |
 | R-19 | Réglages : langue, logo, opérateur | — | Banc | ⚠️ | 2026-12-07 | Banc : langue (français, anglais, allemand) et opérateur pré-rempli repris dans les dialogues et le PDF ; logo personnalisé non rejoué ; réserve 8 |
 | R-20 | Disque ATA verrouillé, mot de passe connu | — | Matériel (disque verrouillé) | ⏳ | | |
 | R-21 | SECURITY ERASE interrompu : mot de passe levé | coffre (tests) | Matériel | ⏳ | | |
-| R-23 | Mises à jour : hors ligne, annonce, `latest.json` altéré | annonces signées, clé inconnue (tests) | Banc | ⏳ | | |
+| R-23 | Mises à jour : hors ligne, annonce, `latest.json` altéré | annonces signées, clé inconnue (tests) | Banc | ✅ | 2026-12-07 | Banc, 0.6.7, canal local (`SECMET_UPDATE_URL`) : hors ligne (port fermé) → démarrage normal, « Vérification impossible : … Connexion refusée » ; `latest.json` altéré (version 9.9.9 sous la signature d'origine) → « signature invalide », aucune annonce ; signé par une clé jetable inconnue → « latest.json signé par une clé inconnue », aucun point jaune. QEMU, clé 0.6.6 sur le canal réel : point jaune, « Nouvelle version disponible : 0.6.7 (2026-12-07) » et notes affichées |
 | R-22 | Certificats en anglais et en allemand | — | Banc | ✅ | 2026-12-07 | Banc : certificat anglais (`SecMet erasure certificate`) et allemand (`SecMet-Löschzertifikat`, lot `L-20261207-TYOI`) ; réserve 9 |
 
 ## C.3 Clé USB SecMet et lots
@@ -86,7 +86,7 @@ Chaque scénario de l'Annexe C est rejoué sur la version 0.6.6 et reçoit un r�
 | R-38 | Nettoyage de la clé | nettoyage (tests) | QEMU | ✅ | 2026-12-07 | QEMU : 2 lots archivés + 1 dossier d'export supprimés (2 Mo), clé de signature conservée |
 | R-39 | Poste installé en mode lot | — | Banc | ✅ | 2026-12-07 | Banc (paquet installé, mode lot) : « Ouvrir un lot » au démarrage, référence client, clôture → `groupe/`, `certificats/`, `preuves/` dans `~/Documents/SecMet-Certificats/L-20261207-TYOI`, archive dans `~/.secmet_logs/archive` |
 | R-40 | Mot de passe ATA inconnu : à détruire | — | Matériel (disque verrouillé) | ⏳ | | |
-| R-48 | SecMet Regroupement, deux clés | regroupement (tests) | Poste Linux, VM Windows | ✅ | 2026-12-07 | Linux, `secmet-consolidate` 0.6.6 (ligne de commande) : lot QEMU (clé `7bdff…`) + lot du banc (clé `ec44…`) → 4 machines, 5 disques ; alerte « aucune clé de confiance enregistrée », avertissement « références client différentes ». Windows : à jouer |
+| R-48 | SecMet Regroupement, deux clés | regroupement (tests) | Poste Linux, VM Windows | ✅ | 2026-12-07 | Linux, `secmet-consolidate` 0.6.6 (ligne de commande) : lot QEMU (clé `7bdff…`) + lot du banc (clé `ec44…`) → 4 machines, 5 disques ; alerte « aucune clé de confiance enregistrée », avertissement « références client différentes ». VM Windows 11, `secmet-consolidate_0.6.7_x86_64.exe` publié, mêmes deux lots ajoutés par la boîte de sélection de dossier : même bilan et mêmes alertes, 4 machines listées par numéro de série ; « Regrouper » → `R-20261207-1E85E8` (PDF 2 pages ouvert dans Edge : 5 sur 5, deux clés, avertissements repris, lots 0.6.6 et 0.6.7) |
 | R-49 | SecMet Regroupement, lots refusés | refus (tests) | Poste Linux | ✅ | 2026-12-07 | Certificat altéré → « REFUSÉ … signature invalide », regroupement abandonné, code 1 ; même lot donné deux fois → « compté une seule fois » |
 | R-50 | Livrables sur `SECMET-EXP` | export (tests) | QEMU | ✅ | 2026-12-07 | QEMU : `groupe/` (PDF du lot), `certificats/` (un PDF par machine), `preuves/` (JSON, manifeste, clé publique) |
 
@@ -94,7 +94,7 @@ Chaque scénario de l'Annexe C est rejoué sur la version 0.6.6 et reçoit un r�
 
 | N° | Scénario | Contrôle automatique | Essai réel | Résultat | Date | Preuve, remarques |
 |---|---|---|---|---|---|---|
-| R-41 | Vérification automatique décochée | — | Banc | ⏳ | | |
+| R-41 | Vérification automatique décochée | — | Banc | ✅ | 2026-12-07 | Banc, 0.6.7, canal local (`SECMET_UPDATE_URL`) : case décochée, vérification due → aucune requête au lancement (journal du serveur vide), « Jamais vérifié » ; **Vérifier maintenant** → une requête, « Vous utilisez la dernière version » |
 | R-42 | Poste : **Installer la mise à jour** | choix et installation du paquet (tests) | Banc (0.6.3 → 0.6.6) | ✅ | 2026-12-07 | Banc : « Nouvelle version disponible : 0.6.6 » → Installer → `apt-get install` via Polkit → Relancer SecMet → 0.6.6 |
 | R-43 | Clé : mise à jour puis redémarrage | `make test-live-scripts` (CI) | QEMU | ✅ | 2026-12-07 | QEMU, clé écrite depuis l'image 0.6.5 publiée : pastille « mise à jour », notes de la 0.6.6 affichées, Installer → Polkit → « Version 0.6.6 installée » ; après redémarrage de la clé, « À propos » : 0.6.6 |
 | R-44 | `secmet-release verify` | vérification de release (tests) | Poste Linux | ✅ | 2026-12-07 | Release 0.6.6 : 14/14 ; fichier modifié → empreinte différente, code 1 ; autre clé → clé non vérifiée, code 1 |
@@ -116,6 +116,7 @@ Chaque scénario de l'Annexe C est rejoué sur la version 0.6.6 et reçoit un r�
 | 8 | Changer de langue dans les Réglages reconstruit la fenêtre : les disques repassent « inactif » alors que la session d'effacement reste en mémoire. Relancer ensuite un disque déjà certifié réutilise l'identifiant de session : sur le banc, le second effacement du SSD a écrasé le PDF (`SEC-20261207-6WKI.pdf`, qui couvrait sda et sdc) et l'attestation `SEC-20261207-6WKI-sdc.json` du premier ; deux opérations différentes ont porté le même identifiant. « Rafraîchir » demande confirmation et ouvre une nouvelle session ; le changement de langue ne le fait pas. | Moyenne | Corrigée en 0.6.7, vérifiée sur 0.6.7-rc1 le 2026-12-07 (banc : C2EH (FR) → anglais → relance sdc → FDBC ; C2EH inchangé (sha256), deux signatures VALIDE ; relance en lot → 4WQ0) |
 | 9 | Interface en anglais : l'état des disques reste « Succès » dans la liste du dialogue PDF. | Mineure | Corrigée en 0.6.7, vérifiée sur 0.6.7-rc1 le 2026-12-07 (banc, EN : « sdc — /dev/sdc (SSD SATA) — Success ») |
 | 10 | Métadonnées PDF : `/CreationDate` sans fuseau horaire ; une visionneuse peut l'afficher décalée (pdfinfo : 15:38 CET pour 14:38 locales). Antérieur à 0.6.7, contenu visible correct. | Mineure | Corrigée en 0.6.7 (2999b7f) : `/CreationDate (D:…+01'00')`, test unitaire ; à contrôler sur un PDF de la 0.6.7 publiée |
+| 11 | Démarrage sans bit setuid sur `pkexec` (R-12) ou sans `pkexec` : le refus n'est écrit que sur la sortie d'erreur, avec des consignes de développeur (`make fix-pkexec`). Lancé depuis le menu, SecMet se ferme sans fenêtre. | Moyenne | À corriger : fenêtre d'erreur traduite avec la consigne pour l'administrateur |
 
 ## Signatures
 
