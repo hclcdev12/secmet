@@ -263,14 +263,14 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
     ),
     ("Échec génération PDF", "PDF generation failed", "PDF-Erzeugung fehlgeschlagen"),
     (
-        "Certificat PDF groupé créé ({disks} dans le lot).\n\nFichier :\n{path}\n\nSa version signée (fichier .json, pour une vérification automatique) est enregistrée dans le même dossier.",
-        "Grouped PDF certificate created ({disks} in the batch).\n\nFile:\n{path}\n\nIts signed version (.json file, for automated verification) is saved in the same folder.",
-        "Sammel-PDF-Zertifikat erstellt ({disks} im Los).\n\nDatei:\n{path}\n\nSeine signierte Fassung (.json-Datei, für die automatische Prüfung) wird im selben Ordner gespeichert.",
+        "Certificat PDF groupé créé ({disks} dans le lot).\n\nFichier :\n{path}\n\nSa version signée (fichier .json, pour une vérification automatique) est enregistrée dans :\n{proofs}",
+        "Grouped PDF certificate created ({disks} in the batch).\n\nFile:\n{path}\n\nIts signed version (.json file, for automated verification) is saved in:\n{proofs}",
+        "Sammel-PDF-Zertifikat erstellt ({disks} im Los).\n\nDatei:\n{path}\n\nSeine signierte Fassung (.json-Datei, für die automatische Prüfung) wird gespeichert in:\n{proofs}",
     ),
     (
-        "Certificat PDF créé ({disks}).\n\nFichier :\n{path}\n\nLa version signée de chaque certificat (fichier .json, pour une vérification automatique) est enregistrée dans le même dossier.",
-        "PDF certificate created ({disks}).\n\nFile:\n{path}\n\nThe signed version of each certificate (.json file, for automated verification) is saved in the same folder.",
-        "PDF-Zertifikat erstellt ({disks}).\n\nDatei:\n{path}\n\nDie signierte Fassung jedes Zertifikats (.json-Datei, für die automatische Prüfung) wird im selben Ordner gespeichert.",
+        "Certificat PDF créé ({disks}).\n\nFichier :\n{path}\n\nLa version signée de chaque certificat (fichier .json, pour une vérification automatique) est enregistrée dans :\n{proofs}",
+        "PDF certificate created ({disks}).\n\nFile:\n{path}\n\nThe signed version of each certificate (.json file, for automated verification) is saved in:\n{proofs}",
+        "PDF-Zertifikat erstellt ({disks}).\n\nDatei:\n{path}\n\nDie signierte Fassung jedes Zertifikats (.json-Datei, für die automatische Prüfung) wird gespeichert in:\n{proofs}",
     ),
     ("Certificat PDF créé", "PDF certificate created", "PDF-Zertifikat erstellt"),
     (

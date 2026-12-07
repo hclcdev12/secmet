@@ -673,7 +673,7 @@ pub(super) fn show_testdisk_dialog(
             {
                 if !rec.result_label.is_empty() {
                     note.push_str(" — ");
-                    note.push_str(&rec.result_label);
+                    note.push_str(&crate::i18n::tr(&rec.result_label));
                 }
             }
         }

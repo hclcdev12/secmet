@@ -132,7 +132,11 @@ pub(super) fn show_pdf_generation_dialog(
     for rec in session.disks.iter().filter(|d| d.is_finished()) {
         let label = format!(
             "{} — {} ({}) — {}",
-            rec.disk_name, rec.device_path, rec.media_type, rec.result_label
+            rec.disk_name,
+            rec.device_path,
+            rec.media_type,
+            // Clé française en mémoire (« Succès », « Échec ») : traduite à l'affichage.
+            tr(&rec.result_label)
         );
         let cb = CheckButton::with_label(&label);
         cb.add_css_class("disk-checkbox");
@@ -345,6 +349,14 @@ pub(super) fn show_pdf_created_dialog(
             crate::i18n::count_text(disk_count, "{count} disque", "{count} disques"),
         ),
         ("path", pdf_path.display().to_string()),
+        // Les JSON signés vont dans `preuves/`, à côté de `certificats/`
+        // (ou à plat dans un ancien dossier sans ce rangement).
+        ("proofs", {
+            let dir = pdf_path.parent().unwrap_or(std::path::Path::new("."));
+            secmet_attest::layout::proofs_dir(&secmet_attest::layout::lot_root(dir))
+                .display()
+                .to_string()
+        }),
     ];
     let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let message = match mode {
@@ -352,14 +364,14 @@ pub(super) fn show_pdf_created_dialog(
             "Certificat PDF groupé créé ({disks} dans le lot).\n\n\
              Fichier :\n{path}\n\n\
              Sa version signée (fichier .json, pour une vérification \
-             automatique) est enregistrée dans le même dossier.",
+             automatique) est enregistrée dans :\n{proofs}",
             &args,
         ),
         certificate::CertificatePdfMode::PerDisk => trf(
             "Certificat PDF créé ({disks}).\n\n\
              Fichier :\n{path}\n\n\
              La version signée de chaque certificat (fichier .json, pour une \
-             vérification automatique) est enregistrée dans le même dossier.",
+             vérification automatique) est enregistrée dans :\n{proofs}",
             &args,
         ),
     };
