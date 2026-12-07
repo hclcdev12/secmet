@@ -751,27 +751,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          key_id="$(python3 -c "import json;print(json.load(open('release/latest.json'))['key_id'])")"
+          read -r key_id public_key < <(python3 -c "import json;d=json.load(open('release/latest.json'));print(d['key_id'],d['public_key'])")
           v="${{ steps.version.outputs.version }}"
-          {
-            printf 'SecMet %s\n\n' "$v"
-            if [ -s tag-notes.md ]; then cat tag-notes.md; printf '\n\n'; fi
-            # Texte générique dans un heredoc : il contient des apostrophes.
-            cat <<NOTES
-          Paquets .deb, .rpm, AppImage, image de la clé USB prête à écrire (secmet-key_${v}_x86_64.img.xz) et SecMet Clé USB pour l'écrire (secmet-key-writer_${v}_x86_64.AppImage sous Linux, secmet-key-writer_${v}_x86_64.exe sous Windows : vérifie la signature de l'image puis l'écrit sur la clé et la relit ; sinon Raspberry Pi Imager, Rufus ou dd, voir docs/Fabriquer_sa_cle.md) et livrable de fabrication (secmet-live_${v}_x86_64.tar : image, secmet-make-key.sh, secmet-release) ; paquets du système de la clé (basé sur Debian 13) : secmet-key_${v}_x86_64.packages.tar.
-          SecMet Regroupement, pour réunir les lots clôturés de plusieurs clés en un seul livrable (synthèse PDF non signée, fichiers d'origine joints) : secmet-consolidate_${v}_x86_64.AppImage sous Linux, secmet-consolidate_${v}_x86_64.exe sous Windows.
-          Fedora : secmet-${v}-1.fc44.x86_64.rpm (Fedora 44 et 45) ; secmet-${v}-1.fc42.x86_64.rpm reste publié le temps de la transition.
-          Outils en ligne de commande, binaires Linux autonomes (chmod +x) : secmet-verify_${v}_x86_64 (certificats et manifestes de lot) et secmet-release_${v}_x86_64 (vérification d'une release) ; aussi dans l'AppImage (./SecMet_${v}_x86_64.AppImage verify …, … release …) et dans les paquets.
-          Empreintes et notes signées : SHA256SUMS.sig, latest.json (clé de version ${key_id}).
-          NOTES
-            if [ "${{ needs.live-mode.outputs.mode }}" = reuse ]; then
-              cat <<NOTES
-
-          Clé USB : système repris tel quel de la release ${{ needs.live-mode.outputs.previous }} (aucun fichier du système de la clé modifié depuis) ; SecMet ${v} est dans le magasin app/${v} de la partition de données et déployée au démarrage.
-          NOTES
-            fi
-          } > notes.md
           repo="${{ github.repository }}"
+          reused=""
+          [ "${{ needs.live-mode.outputs.mode }}" = reuse ] && reused="${{ needs.live-mode.outputs.previous }}"
+          # Page de la release : quoi télécharger selon l'usage, nouveautés
+          # (notes du tag), vérification, autres fichiers repliés.
+          packaging/release-notes.sh "$v" "$repo" "$RELEASE_TAG" "$key_id" "$public_key" tag-notes.md "$reused" > notes.md
+          # Chaque fichier lié depuis la page doit être publié.
+          grep -o "releases/download/$RELEASE_TAG/[^)]*" notes.md | sed 's|.*/||' | sort -u | comm -23 - assets.txt > dead.txt
+          [ ! -s dead.txt ] || { echo "liens sans fichier publié :"; cat dead.txt; exit 1; }
           # Brouillon resté d'une exécution interrompue : remplacé. Une
           # release publiée n'est jamais touchée.
           if draft="$(gh release view "$RELEASE_TAG" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null)"; then
