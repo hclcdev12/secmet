@@ -25,11 +25,16 @@ if mountpoint -q "$DATA" && [ ! -f "$KEY" ] && command -v secmet-release >/dev/n
         logger -t secmet-first-boot "création de la clé de signature échouée : $out"
     fi
 fi
-EXP=$(blkid -L SECMET-EXP 2>/dev/null) || exit 0
-[ -b "$EXP" ] || exit 0
-DISK=$(lsblk -no PKNAME "$EXP" 2>/dev/null | head -1)
+# Partition d'export de la clé démarrée : celle du disque qui porte les
+# données (secmet-key-mounts les a choisies), jamais une partition
+# SECMET-EXP d'une autre clé branchée (blkid -L en prenait une au hasard).
+DATA_SRC=$(findmnt -rn -o SOURCE --mountpoint "$DATA" 2>/dev/null | head -1)
+[ -n "$DATA_SRC" ] || exit 0
+DISK=$(lsblk -no PKNAME "$DATA_SRC" 2>/dev/null | head -1)
 [ -n "$DISK" ] || exit 0
 DISK="/dev/$DISK"
+EXP=$(lsblk -nrpo NAME,LABEL "$DISK" 2>/dev/null | awk '$2 == "SECMET-EXP" { print $1; exit }')
+[ -n "$EXP" ] && [ -b "$EXP" ] || exit 0
 PARTNO=$(lsblk -no PARTN "$EXP" 2>/dev/null | head -1)
 [ -n "$PARTNO" ] || exit 0
 DISK_SECTORS=$(blockdev --getsz "$DISK")

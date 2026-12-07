@@ -301,7 +301,7 @@ in_chroot chown -R secmet:secmet /home/secmet
 # NetworkManager gère les interfaces (pas de netplan).
 mkdir -p "$ROOTFS/etc/NetworkManager/conf.d"
 printf '[keyfile]\nunmanaged-devices=none\n' > "$ROOTFS/etc/NetworkManager/conf.d/10-globally-managed-devices.conf"
-in_chroot systemctl enable NetworkManager lightdm systemd-timesyncd secmet-journal-sync.timer secmet-journal-final secmet-first-boot secmet-app-update secmet-image-check secmet-key-watch >/dev/null 2>&1 || true
+in_chroot systemctl enable NetworkManager lightdm systemd-timesyncd secmet-journal-sync.timer secmet-journal-final secmet-first-boot secmet-app-update secmet-image-check secmet-key-watch secmet-key-mounts >/dev/null 2>&1 || true
 in_chroot systemctl set-default graphical.target >/dev/null 2>&1 || true
 # Police de la console texte : 9 s au démarrage (setfont échoue cinq fois
 # avec ce noyau) pour un poste graphique ; la disposition clavier des

@@ -52,30 +52,74 @@ pub fn active_dir() -> Option<PathBuf> {
     ACTIVE_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Point de montage de la partition d'export, si une partition portant
-/// l'une des étiquettes [`EXPORT_LABELS`] est montée.
-pub fn find_export_mount() -> Option<PathBuf> {
-    let device = EXPORT_LABELS
-        .iter()
-        .map(|l| PathBuf::from("/dev/disk/by-label").join(l))
-        .find_map(|p| fs::canonicalize(p).ok())?;
-    let mounts = fs::read_to_string("/proc/self/mounts").ok()?;
-    mounts.lines().find_map(|line| {
-        let mut fields = line.split_whitespace();
-        let source = fields.next()?;
-        let target = fields.next()?;
-        (fs::canonicalize(source).ok()? == device)
-            .then(|| PathBuf::from(target.replace("\\040", " ")))
+/// Montages du système : (périphérique résolu, point de montage), pour les
+/// sources qui sont des périphériques `/dev/…`.
+fn block_mounts() -> Vec<(PathBuf, PathBuf)> {
+    let Ok(text) = fs::read_to_string("/proc/self/mounts") else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let source = fields.next()?;
+            let target = fields.next()?;
+            if !source.starts_with("/dev/") {
+                return None;
+            }
+            let device = fs::canonicalize(source).ok()?;
+            Some((device, PathBuf::from(target.replace("\\040", " "))))
+        })
+        .collect()
+}
+
+/// Disque qui porte le périphérique `device` (`/dev/sdc3` → `sdc`,
+/// `/dev/nvme0n1p3` → `nvme0n1`), lu dans sysfs.
+fn disk_of(device: &Path) -> Option<String> {
+    let name = device.file_name()?.to_str()?;
+    let link = fs::read_link(Path::new("/sys/class/block").join(name)).ok()?;
+    let parent = link.parent()?.file_name()?.to_str()?;
+    Some(if parent == "block" { name } else { parent }.to_string())
+}
+
+/// Le périphérique porte-t-il l'une des étiquettes [`EXPORT_LABELS`] ?
+fn is_export_label(device: &Path) -> bool {
+    EXPORT_LABELS.iter().any(|l| {
+        fs::canonicalize(Path::new("/dev/disk/by-label").join(l)).is_ok_and(|d| d == device)
     })
+}
+
+/// Parmi `mounts`, la partition d'export montée **sur le même disque** que
+/// les données (`data_dir`) : une autre clé SecMet branchée porte aussi une
+/// partition `SECMET-EXP`, et les livrables ne doivent pas y partir (audit
+/// du 2026-12-01). Le montage le plus long qui contient `data_dir` donne
+/// le périphérique des données.
+fn export_beside(
+    mounts: &[(PathBuf, PathBuf)],
+    data_dir: &Path,
+    disk: impl Fn(&Path) -> Option<String>,
+    is_export: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let (data_device, _) = mounts
+        .iter()
+        .filter(|(_, target)| data_dir.starts_with(target))
+        .max_by_key(|(_, target)| target.as_os_str().len())?;
+    let data_disk = disk(data_device)?;
+    mounts
+        .iter()
+        .find(|(device, _)| is_export(device) && disk(device).as_deref() == Some(&data_disk))
+        .map(|(_, target)| target.clone())
 }
 
 /// Partition d'export quand l'application tourne depuis la clé (dossier
 /// de données dédié), sinon `None` : sur un poste installé, une clé SecMet
-/// branchée n'est qu'un disque parmi d'autres.
+/// branchée n'est qu'un disque parmi d'autres. Seule compte la partition
+/// d'export du disque qui porte les données ([`export_beside`]).
 pub fn export_mount_on_key() -> Option<PathBuf> {
-    crate::paths::dedicated_data_dir()
-        .then(find_export_mount)
-        .flatten()
+    if !crate::paths::dedicated_data_dir() {
+        return None;
+    }
+    let data_dir = fs::canonicalize(crate::paths::lots_dir()).ok()?;
+    export_beside(&block_mounts(), &data_dir, disk_of, is_export_label)
 }
 
 /// Un livrable : fichier source et nom sous lequel il est remis (le PDF
@@ -1339,6 +1383,38 @@ mod tests {
             PublicKeyInfo::from_hex(&identity.public_key_hex().to_uppercase()),
             Some(info)
         );
+    }
+
+    #[test]
+    fn only_the_export_partition_of_the_data_disk_is_used() {
+        let m = |d: &str, t: &str| (PathBuf::from(d), PathBuf::from(t));
+        let disk = |d: &Path| {
+            let n = d.file_name()?.to_str()?;
+            Some(n.trim_end_matches(char::is_numeric).to_string())
+        };
+        let is_export = |d: &Path| d.to_str().is_some_and(|s| s.ends_with('3'));
+        let data = Path::new("/media/secmet-data/lots");
+        // Deux clés SecMet : l'export retenu est celui du disque des données,
+        // quel que soit l'ordre des montages.
+        let mounts = vec![
+            m("/dev/sda2", "/"),
+            m("/dev/sdc3", "/media/autre-cle"),
+            m("/dev/sdb2", "/media/secmet-data"),
+            m("/dev/sdb3", "/media/secmet-export"),
+        ];
+        assert_eq!(
+            export_beside(&mounts, data, disk, is_export),
+            Some(PathBuf::from("/media/secmet-export"))
+        );
+        // Export de la clé démarrée absent : pas celui de l'autre clé.
+        let other_only = vec![
+            m("/dev/sda2", "/"),
+            m("/dev/sdb2", "/media/secmet-data"),
+            m("/dev/sdc3", "/media/secmet-export"),
+        ];
+        assert_eq!(export_beside(&other_only, data, disk, is_export), None);
+        // Données introuvables : rien.
+        assert_eq!(export_beside(&[], data, disk, is_export), None);
     }
 
     #[test]

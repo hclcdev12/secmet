@@ -1,0 +1,18 @@
+# Clé SecMet : données et export montés depuis la clé démarrée, jamais
+# depuis une autre clé SecMet branchée en même temps (voir
+# /usr/local/sbin/secmet-key-mounts). Après les montages par étiquette de
+# fstab, avant tout ce qui écrit sur ces partitions.
+[Unit]
+Description=SecMet : partitions de la cle demarree
+Wants=media-secmet\x2ddata.mount media-secmet\x2dexport.mount
+After=media-secmet\x2ddata.mount media-secmet\x2dexport.mount
+Before=secmet-first-boot.service secmet-app-update.service secmet-key-watch.service secmet-journal-sync.service secmet-journal-final.service lightdm.service
+ConditionPathIsDirectory=/run/live
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/secmet-key-mounts
+
+[Install]
+WantedBy=multi-user.target

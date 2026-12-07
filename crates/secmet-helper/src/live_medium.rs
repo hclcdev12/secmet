@@ -260,6 +260,28 @@ fn label_is(paths: &SysfsPaths, ours: &Path) -> bool {
     fs::canonicalize(paths.dev.join("disk/by-label/SECMET-DATA")).is_ok_and(|label| label == ours)
 }
 
+/// Disque qui porte la partition `device` (`/dev/sdc3` → `sdc`), lu dans
+/// sysfs (`class/block/<nom>` pointe sous le disque).
+fn disk_of(paths: &SysfsPaths, device: &Path) -> Option<String> {
+    let name = device.file_name()?.to_str()?;
+    let link = fs::read_link(paths.sys.join("class/block").join(name)).ok()?;
+    let parent = link.parent()?.file_name()?.to_str()?;
+    Some(if parent == "block" { name } else { parent }.to_string())
+}
+
+/// `by-label/SECMET-EXP` désigne-t-il une partition du même disque que les
+/// données `ours` ? Sinon c'est l'export d'une autre clé SecMet branchée,
+/// qui ne doit pas recevoir les livrables (audit du 2026-12-01).
+fn export_beside(paths: &SysfsPaths, ours: &Path) -> bool {
+    let Ok(export) = fs::canonicalize(paths.dev.join("disk/by-label/SECMET-EXP")) else {
+        return false;
+    };
+    match (disk_of(paths, &export), disk_of(paths, ours)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Message au journal du service et au journal du noyau (lisible sur la
 /// console même quand plus rien n'est lisible sur la clé).
 fn log(message: &str) {
@@ -349,6 +371,17 @@ fn remount_data(paths: &SysfsPaths, data: &Path, last_attempt: bool) -> bool {
             ));
         }
         return false;
+    }
+    if !export_beside(paths, data) {
+        // Données seules : l'export de cette clé n'est pas (encore)
+        // désigné par son étiquette, une autre clé SecMet la porte peut-être.
+        let done = run("/usr/bin/systemctl", &["start", DATA]);
+        if done {
+            log(
+                "données remontées ; SECMET-EXP n'est pas sur la clé démarrée : export non remonté",
+            );
+        }
+        return done;
     }
     let done = run("/usr/bin/systemctl", &["start", DATA, EXPORT]);
     if done {
@@ -507,6 +540,40 @@ mod tests {
             None
         );
         assert_eq!(gpt_partition_number(|_, _| Some(vec![0u8; 512]), "x"), None);
+    }
+
+    #[test]
+    fn the_export_is_remounted_only_from_the_data_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = SysfsPaths {
+            sys: tmp.path().join("sys"),
+            proc: tmp.path().join("proc"),
+            dev: tmp.path().join("dev"),
+        };
+        let class = paths.sys.join("class/block");
+        fs::create_dir_all(&class).unwrap();
+        fs::create_dir_all(paths.dev.join("disk/by-label")).unwrap();
+        for (disk, part) in [("sdb", "sdb2"), ("sdb", "sdb3"), ("sdc", "sdc3")] {
+            std::os::unix::fs::symlink(
+                format!("../../devices/pci0000:00/usb1/block/{disk}/{part}"),
+                class.join(part),
+            )
+            .unwrap();
+            fs::write(paths.dev.join(part), b"").unwrap();
+        }
+        let label = paths.dev.join("disk/by-label/SECMET-EXP");
+        let data = paths.dev.join("sdb2");
+        assert_eq!(disk_of(&paths, &data).as_deref(), Some("sdb"));
+        // Étiquette sur l'export de l'autre clé : refusé.
+        std::os::unix::fs::symlink(paths.dev.join("sdc3"), &label).unwrap();
+        assert!(!export_beside(&paths, &data));
+        // Sur celui de la clé démarrée : accepté.
+        fs::remove_file(&label).unwrap();
+        std::os::unix::fs::symlink(paths.dev.join("sdb3"), &label).unwrap();
+        assert!(export_beside(&paths, &data));
+        // Pas d'étiquette : refusé.
+        fs::remove_file(&label).unwrap();
+        assert!(!export_beside(&paths, &data));
     }
 
     #[test]

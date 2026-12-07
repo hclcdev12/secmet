@@ -1,0 +1,68 @@
+#!/bin/sh
+# Clé SecMet : données et export montés depuis la clé démarrée, jamais
+# depuis une autre (audit du 2026-12-01). fstab monte SECMET-DATA et
+# SECMET-EXP par étiquette ; deux clés SecMet branchées au démarrage en
+# portent chacune une, et udev en choisit une au hasard. Ce service, lancé
+# après ces montages et avant tout ce qui écrit dessus :
+#   - disque démarré = celui de /run/live/medium ;
+#   - copie en mémoire (toram, pas de disque connu) : l'étiquette doit être
+#     unique, sinon rien n'est monté (ambigu) ;
+#   - un montage venu d'un autre disque est démonté, la partition de la clé
+#     démarrée est montée à sa place (options de fstab).
+# Testable hors de la clé (packaging/live/tests/key-mounts.sh) : commandes
+# système (findmnt, lsblk, blkid, mount, umount, logger) par le PATH.
+set -u
+
+log() { logger -t secmet-key-mounts "$*"; }
+
+# Disque (/dev/sdX) qui porte le média live, vide pour une copie en mémoire.
+boot_disk() {
+    src=$(findmnt -rn -o SOURCE /run/live/medium 2>/dev/null) || return 0
+    case "$src" in /dev/*) ;; *) return 0 ;; esac
+    pk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -1)
+    [ -n "$pk" ] && echo "/dev/$pk"
+}
+
+# Partition attendue pour l'étiquette $1 : sur le disque démarré ($2), ou
+# la seule du système si le disque n'est pas connu.
+wanted() {
+    if [ -n "$2" ]; then
+        lsblk -nrpo NAME,LABEL "$2" 2>/dev/null | awk -v l="$1" '$2 == l { print $1; exit }'
+    else
+        devs=$(blkid -t LABEL="$1" -o device 2>/dev/null)
+        [ "$(printf '%s\n' "$devs" | grep -c .)" = 1 ] && printf '%s\n' "$devs"
+    fi
+}
+
+DISK=$(boot_disk)
+for pair in /media/secmet-data:SECMET-DATA /media/secmet-export:SECMET-EXP; do
+    mp=${pair%%:*}
+    label=${pair#*:}
+    want=$(wanted "$label" "$DISK")
+    cur=$(findmnt -rn -o SOURCE --mountpoint "$mp" 2>/dev/null | head -1)
+    [ -n "$cur" ] && cur=$(readlink -f "$cur")
+    [ -n "$want" ] && want=$(readlink -f "$want")
+    if [ -n "$cur" ] && [ "$cur" = "$want" ]; then
+        continue
+    fi
+    if [ -n "$cur" ]; then
+        log "$mp : $cur n'est pas sur la clé démarrée (${DISK:-disque inconnu}), démonté"
+        umount "$mp" || { log "$mp : démontage de $cur impossible"; continue; }
+    fi
+    if [ -z "$want" ]; then
+        if [ -z "$DISK" ]; then
+            log "$mp : étiquette $label absente ou portée par plusieurs supports, rien n'est monté"
+        else
+            log "$mp : pas de partition $label sur $DISK"
+        fi
+        continue
+    fi
+    fstype=$(findmnt -rn --fstab -o FSTYPE --mountpoint "$mp" 2>/dev/null)
+    opts=$(findmnt -rn --fstab -o OPTIONS --mountpoint "$mp" 2>/dev/null)
+    if mount ${fstype:+-t "$fstype"} ${opts:+-o "$opts"} "$want" "$mp"; then
+        log "$mp : $want monté (clé démarrée)"
+    else
+        log "$mp : montage de $want impossible"
+    fi
+done
+exit 0
