@@ -1,10 +1,10 @@
 # Annexe J — Licences tierces
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 >
 > Document de conformité pour la distribution et la commercialisation de SecMet.  
-> **Version produit** : 0.4.0  
-> **Date** : 19 novembre 2026
+> **Version produit** : 0.6.7  
+> **Date** : 7 décembre 2026
 >
 > Ce document décrit l'état du dépôt et des livrables ; il n'est pas un avis juridique. Les points marqués « à valider » relèvent d'un juriste.
 
@@ -64,14 +64,16 @@ Les fenêtres « À propos » de l'application (bouton de la barre de titre, en 
 
 ## 2. Crates Rust (liaison statique)
 
-Les binaires SecMet sont liés **statiquement** aux crates Rust de leur graphe de dépendances. Comptes de la 0.4.0 (crates distinctes, nom et version, hors crates du projet) :
+Les binaires SecMet sont liés **statiquement** aux crates Rust de leur graphe de dépendances. Comptes de la 0.6.7 (crates distinctes, nom et version, hors crates du projet ; commandes ci-dessous) :
 
 | Livrable / cible | Crates compilées dans le binaire |
 |---|---|
-| `secmet`, `secmet-helper`, `secmet-verify`, `secmet-release` (Linux) | 134 |
-| SecMet Clé USB, Linux (`x86_64-unknown-linux-gnu`) | 168 |
-| SecMet Clé USB, Windows (`x86_64-pc-windows-msvc`, cible du `.exe` publié) | 174 |
-| Ensemble des livrables publiés | 268 |
+| `secmet`, `secmet-helper`, `secmet-verify`, `secmet-release` (Linux) | 137 |
+| SecMet Clé USB, Linux (`x86_64-unknown-linux-gnu`) | 176 |
+| SecMet Clé USB, Windows (`x86_64-pc-windows-msvc`, cible du `.exe` publié) | 181 |
+| SecMet Regroupement, Linux | 143 |
+| SecMet Regroupement, Windows (`x86_64-pc-windows-msvc`) | 153 |
+| Ensemble des livrables publiés | 271 |
 
 Les crates de construction (scripts `build.rs`, proc-macros : `syn`, `quote`, `cc`, `system-deps`…) et de développement (`tempfile`…) ne sont pas distribuées.
 
@@ -97,9 +99,9 @@ Les crates de construction (scripts `build.rs`, proc-macros : `syn`, `quote`, `c
 | 0BSD ; 0BSD OR MIT OR Apache-2.0 | xz-native (décompression xz réécrite en Rust, sans code C) ; adler2 |
 | BSD-2-Clause OR Apache-2.0 OR MIT | zerocopy |
 | Zlib | foldhash |
-| (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | epaint_default_fonts (polices d'egui, SecMet Clé USB seulement, voir §6.2) |
+| (MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0 | epaint_default_fonts (polices d'egui, SecMet Clé USB et SecMet Regroupement seulement, voir §6.2) |
 | **MPL-2.0** | **option-ext** 0.2 (via `dirs` → `dirs-sys`), dans tous les livrables |
-| **Apache-2.0 OR GPL-2.0-only** | **self_cell** 1.3 (via `epaint`), SecMet Clé USB seulement : la branche Apache-2.0 est retenue |
+| **Apache-2.0 OR GPL-2.0-only** | **self_cell** 1.3 (via `epaint`), SecMet Clé USB et SecMet Regroupement seulement : la branche Apache-2.0 est retenue |
 
 Quand une crate offre un choix de licences, la branche MIT (ou Apache-2.0 pour `self_cell`) est retenue ; elle convient à la GPL-3.0 de SecMet.
 
@@ -305,16 +307,16 @@ dpkg-query -W -f '${Package} ${Version}\n'
 
 **Code SecMet.** Les sources de chaque version, scripts de construction compris (paquets, AppImage, image de clé), sont publiques sur https://github.com/hclcdev12/secmet, avec un tag par version (`vX.Y.Z`).
 
-**Composants tiers, état actuel.** Pour TestDisk, ses bibliothèques, les bibliothèques embarquées dans l'AppImage et le système Ubuntu de la clé, SecMet **renvoie aux archives des distributions** (paquets source Ubuntu par `apt source`, Launchpad ; paquets source Fedora par `dnf download --source`, https://src.fedoraproject.org/) et au site amont de TestDisk. Pour les crates Rust, la source est sur https://crates.io (versions exactes dans `Cargo.lock`). Ce renvoi correspond à l'option GPL-2 §3(c), **réservée à la distribution non commerciale**, et les archives Ubuntu ne gardent pas indéfiniment les anciennes versions des paquets mis à jour.
+**Composants tiers, état actuel.** Pour TestDisk, ses bibliothèques, les bibliothèques embarquées dans l'AppImage et le système Debian de la clé, SecMet **renvoie aux archives des distributions** (paquets source Debian par `apt source`, conservés sans limite de durée sur https://snapshot.debian.org/ ; paquets source Ubuntu par `apt source`, Launchpad, pour l'AppImage et les images de clé 0.4.1 et antérieures ; paquets source Fedora par `dnf download --source`, https://src.fedoraproject.org/) et au site amont de TestDisk. Pour les crates Rust, la source est sur https://crates.io (versions exactes dans `Cargo.lock`). Ce renvoi correspond à l'option GPL-2 §3(c), **réservée à la distribution non commerciale**, et les archives Ubuntu ne gardent pas indéfiniment les anciennes versions des paquets mis à jour. La clé porte en plus, depuis la 0.5.0, une offre écrite de sources (`LICENCES/OFFRE_SOURCES.txt`, §7.1), dont le titulaire reste à désigner (décision D1).
 
 **Reste à faire avant une distribution commerciale** (vente de clés, de bancs, de paquets) :
 
 1. publier avec chaque release une **archive des sources correspondantes** des composants GPL, LGPL et AGPL redistribués (TestDisk et ses bibliothèques, bibliothèques de l'AppImage, paquets de l'image de clé, GRUB, shim, live-boot modifié), produite à partir de la liste exacte des paquets de la version ; **ou** joindre une **offre écrite, valable au moins 3 ans**, de fournir ces sources (GPL-2 §3(b) ; GPL-3 §6) ;
-2. joindre aux livrables qui n'en ont pas un fichier d'avis tiers : le `.exe` et l'AppImage de SecMet Clé USB (aujourd'hui seulement `LICENSE` dans l'AppImage, rien à côté du `.exe`), le `.tar` et la partition de démarrage de la clé (textes GPL-3 de GRUB, avis shim) ;
+2. ~~joindre aux livrables qui n'en ont pas un fichier d'avis tiers~~ : fait (SecMet Clé USB en 0.4.1, partition de démarrage et `.tar` de la clé en 0.5.0, SecMet Regroupement en 0.6.0 ; §11) ;
 3. ~~publier avec chaque image de clé la liste de ses paquets (§7.2)~~ : fait en 0.5.0 ;
 4. faire valider par un juriste le traitement des marques (§7.3 : Debian à partir de la 0.5.0, Ubuntu pour les images antérieures).
 
-Aucun de ces points n'est réalisé en 0.4.0.
+En 0.6.7, restent à faire le point 1 (archive des sources, ou offre écrite avec son titulaire pour tous les livrables) et le point 4.
 
 ---
 

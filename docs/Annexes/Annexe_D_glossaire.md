@@ -1,6 +1,6 @@
 # Annexe D — Glossaire
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 
 | Terme | Définition |
 |-------|------------|
@@ -21,7 +21,7 @@
 | **Sort du support** | Conclusion du moteur sur le devenir d'un disque après traitement : réemploi, destruction physique recommandée (effacement réussi sur un disque dégradé), à relancer (`ÉCHEC`) ou destruction physique requise (`À DÉTRUIRE`) ; il figure sur le certificat |
 | **Marquer à détruire** | Action qui sort du circuit de réemploi un disque que SecMet ne peut pas effacer (verrouillé par un mot de passe ATA inconnu, en lecture seule) : il est consigné avec le sort « destruction physique requise » sans qu'aucune commande ne soit lancée |
 | **Bordereau de destruction** | Partie du certificat groupé d'un lot clôturé qui liste, par numéro de série, les disques à remettre à une filière de destruction physique |
-| **Clé USB SecMet** | Clé démarrable (Ubuntu 24.04, bureau simplifié, SecMet lancé au démarrage) qui sert de banc sur le poste à traiter ; quatre partitions : système (`SECMET-SYS`), données de travail (`SECMET-DATA`), export (`SECMET-EXP`) et une petite partition de démarrage BIOS ; voir [Annexe M](Annexe_M_cle_live_lots.md) |
+| **Clé USB SecMet** | Clé démarrable (Debian 13 depuis l'image 0.5.0, Ubuntu 24.04 auparavant ; bureau simplifié, SecMet lancé au démarrage) qui sert de banc sur le poste à traiter ; quatre partitions : système (`SECMET-SYS`), données de travail (`SECMET-DATA`), export (`SECMET-EXP`) et une petite partition de démarrage BIOS ; voir [Annexe M](Annexe_M_cle_live_lots.md) |
 | **`SECMET-DATA`** | Partition ext4 de la clé qui conserve d'un démarrage à l'autre les lots, journaux, certificats, réglages, la clé de signature de la clé USB et les mises à jour téléchargées (`app/`) |
 | **`SECMET-EXP`** | Partition exFAT d'export de la clé (nom GPT `SECMET-EXPORT`), lisible sous Windows et macOS, où sont copiés les livrables des lots clôturés et les certificats produits sans lot |
 | **Mode clé / mode poste** | Un seul logiciel, deux comportements : avec une partition `SECMET-DATA` (variable `SECMET_DATA_DIR` renseignée par la clé), les données vont sur la clé, les lots sont proposés à chaque démarrage et l'export est actif ; sur un poste installé, les données restent dans le dossier de l'utilisateur et les lots sont optionnels |
@@ -36,5 +36,8 @@
 | **`latest.json`** | Annonce signée de la dernière version (numéro, date, notes, adresse de `SHA256SUMS`), consultée par SecMet pour signaler une mise à jour et par SecMet Clé USB pour connaître l'image courante |
 | **Image de la clé** | Fichier `secmet-key_<version>_x86_64.img.xz` publié avec chaque release : la clé complète, à écrire avec SecMet Clé USB, Raspberry Pi Imager, Rufus ou `dd` ; le livrable `secmet-live_<version>_x86_64.tar` sert à fabriquer une clé depuis Linux avec le script fourni |
 | **SecMet Clé USB** | Outil graphique (`secmet-key-writer`, Linux et Windows) qui télécharge ou reprend l'image de la clé, vérifie la signature de la release et l'empreinte de l'image, puis l'écrit sur une clé amovible et la relit entièrement ; il complète la table de partitions GPT au bout de la clé pendant l'écriture ; voir [Fabriquer sa clé](../Fabriquer_sa_cle.md) |
+| **SecMet Regroupement** | Outil graphique séparé (`secmet-consolidate`, Linux et Windows, depuis la 0.6.0) qui réunit les lots clôturés de plusieurs clés en un seul livrable `R-<date>-<code>` : synthèse PDF, index JSON et fichiers d'origine des lots ; la synthèse n'est pas signée, chaque lot reste prouvé par son manifeste (Annexe M, §M.12) |
+| **Disque repassé** | Dans un regroupement, disque (même modèle, même numéro de série, même machine) présent dans plusieurs lots : seul le dernier effacement réussi compte, les autres passages sont listés comme « repassé » |
+| **Liste de confiance (`trusted-keys`)** | Fichier du poste qui liste les clés publiques de signature reconnues ; `secmet-verify` et SecMet Regroupement signalent en rouge une clé absente de la liste, ou l'absence de liste |
 | **Magasin `app/`** | Dossier de `SECMET-DATA` où une clé range les mises à jour de SecMet installées depuis ses Réglages (les deux plus récentes) ; au démarrage, la plus récente dont la signature est valide est déployée, sinon la précédente, à défaut la version de l'image |
 | **Réserve d'horloge** | Mention portée sur le certificat quand la date n'est pas garantie : horloge non synchronisée par le réseau, horloge douteuse conservée sur confirmation, ou date saisie par l'opérateur |

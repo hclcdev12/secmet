@@ -1,6 +1,6 @@
 # Annexe H — Déploiement du banc
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 
 Ce guide s'adresse à l'**administrateur système** ou à l'**intégrateur** qui met en place le poste atelier. Il complète le [README](../../README.md) (installation du paquet) et le [guide utilisateur](Annexe_G_guide_utilisateur.md) (usage quotidien par l'opérateur).
 

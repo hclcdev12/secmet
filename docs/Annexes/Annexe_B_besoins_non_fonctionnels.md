@@ -1,6 +1,6 @@
 # Annexe B — Besoins non fonctionnels
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 
 | ID | Catégorie | Exigence | Priorité |
 |----|-----------|----------|----------|

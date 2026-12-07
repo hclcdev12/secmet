@@ -1,13 +1,13 @@
 # Annexe E — Normes et conformité
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 
 ## 1. Informations générales
 
 | Élément | Description |
 |---------|-------------|
 | **Produit** | SecMet — Application d'effacement sécurisé de disques en atelier |
-| **Version du produit** | 0.4.0 |
+| **Version du produit** | 0.6.7 |
 | **Version du présent document** | 2.1 |
 | **Date** | 19 novembre 2026 |
 | **Références** | Publications publiques : NIST SP 800-88 Rev. 2, IEEE 2883-2022, ISO/IEC 21964, RGPD (voir §10) |
@@ -15,7 +15,7 @@
 
 ### Objet du document
 
-Ce document précise **quelles exigences et pratiques** issues des référentiels publics cités au §10 sont **prises en charge**, **partiellement couvertes** ou **hors périmètre** par SecMet v0.4.0.
+Ce document précise **quelles exigences et pratiques** issues des référentiels publics cités au §10 sont **prises en charge**, **partiellement couvertes** ou **hors périmètre** par SecMet v0.6.7.
 
 Il ne constitue **pas** une attestation de certification officielle (NIST, ANSSI, ISO, etc.) : le NIST ne certifie aucun produit d'effacement, et SecMet ne détient aucune certification (ni CSPN, ni Critères communs, ni ADISA). Il sert de référence contractuelle et technique pour situer le produit dans l'écosystème normatif de la sanitization des supports.
 
@@ -241,7 +241,7 @@ La vérification SecMet est un **contrôle d'atelier échantillonné et cryptogr
 
 ### Formulation de périmètre (proposition)
 
-> SecMet v0.4.0 est un outil d'atelier permettant la sanitization de disques HDD et SSD connectés localement à un banc Linux, par commandes firmware natives (NIST Purge) ou écriture hôte (NIST Clear), chaque étape étant vérifiée par relecture d'échantillons et documentée par une attestation signée vérifiable hors ligne. Il est aligné sur NIST SP 800-88 Rev. 2 (classement `nist-800-88r2` depuis la 0.4.1 ; les certificats antérieurs portent `nist-800-88r1`) et sur l'esprit d'IEEE 2883-2022. Il ne remplace pas une procédure de destruction physique, ne couvre pas le stockage distant ou cloud, et ne constitue pas une certification officielle au sens des référentiels cités : aucun organisme ne certifie la conformité à NIST SP 800-88, et SecMet n'a aucune certification.
+> SecMet v0.6.7 est un outil d'atelier permettant la sanitization de disques HDD et SSD connectés localement à un banc Linux, par commandes firmware natives (NIST Purge) ou écriture hôte (NIST Clear), chaque étape étant vérifiée par relecture d'échantillons et documentée par une attestation signée vérifiable hors ligne. Il est aligné sur NIST SP 800-88 Rev. 2 (classement `nist-800-88r2` depuis la 0.4.1 ; les certificats antérieurs portent `nist-800-88r1`) et sur l'esprit d'IEEE 2883-2022. Il ne remplace pas une procédure de destruction physique, ne couvre pas le stockage distant ou cloud, et ne constitue pas une certification officielle au sens des référentiels cités : aucun organisme ne certifie la conformité à NIST SP 800-88, et SecMet n'a aucune certification.
 
 ---
 
@@ -259,4 +259,4 @@ La vérification SecMet est un **contrôle d'atelier échantillonné et cryptogr
 
 ---
 
-*Document établi pour SecMet v0.4.0 — à valider par le maître d'ouvrage pour usage contractuel ou audit interne.*
+*Document établi pour SecMet v0.6.7 — à valider par le maître d'ouvrage pour usage contractuel ou audit interne.*

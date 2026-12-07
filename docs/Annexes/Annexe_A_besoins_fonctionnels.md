@@ -1,6 +1,6 @@
 # Annexe A — Besoins fonctionnels
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 
 Les besoins ci-dessous expriment **ce que le client attend du produit**, indépendamment des choix techniques de réalisation.
 
@@ -88,3 +88,11 @@ Voir l'[Annexe N](Annexe_N_mises_a_jour.md) pour le détail.
 | BF-44 | L'application doit signaler qu'une version plus récente est publiée (vérification au démarrage puis toutes les 24 h, désactivable ; **Vérifier maintenant**) : point jaune sur l'icône Réglages, version, date et notes ; seules les annonces signées par la clé de version SecMet sont prises en compte ; sans réseau, rien n'est bloqué | Souhaitable |
 | BF-45 | Pour les paquets `.deb` et `.rpm`, l'application doit proposer **Installer la mise à jour** : téléchargement, vérification de la signature de `SHA256SUMS` puis de l'empreinte du paquet, installation sous authentification administrateur, puis **Relancer SecMet** ; le bouton n'est pas proposé pendant une opération (effacement, analyse, TestDisk, PDF, clôture…) ni tant qu'un lot est ouvert, la raison étant affichée ; l'AppImage se remplace à la main (pas de bouton) | Souhaitable |
 | BF-46 | Sur la clé, une mise à jour installée doit être conservée sur la partition de données et déployée à chaque démarrage, avec repli sur la version précédente (puis sur celle de l'image) si sa signature ou son déploiement échoue. Le lot ouvert n'est pas vérifié avant l'installation : un même lot peut donc contenir des certificats produits par deux versions, chaque attestation indiquant la version du logiciel qui l'a produite | Souhaitable |
+
+## A.8 Regroupement des lots de plusieurs clés
+
+Voir l'[Annexe M](Annexe_M_cle_live_lots.md), §M.12, pour le détail.
+
+| ID | Besoin | Priorité |
+|----|--------|----------|
+| BF-47 | Quand une mission est traitée avec plusieurs clés (un lot clôturé par clé), l'opérateur doit pouvoir réunir ces lots en **un seul livrable** avec l'outil **SecMet Regroupement** (Linux et Windows) : contrôle de chaque lot (clôturé, manifeste et attestations signés, aucune attestation manquante ou modifiée), clé de signature comparée à la liste de confiance du poste, disque repassé sur une autre clé compté une fois, avertissement si les références client diffèrent ; dossier `R-…` avec synthèse PDF (bilan, lots, liste des machines par numéro de série, une ligne par disque), index JSON et fichiers d'origine des lots recopiés à l'identique. La synthèse n'est pas signée : chaque lot reste prouvé par son manifeste signé | Souhaitable |

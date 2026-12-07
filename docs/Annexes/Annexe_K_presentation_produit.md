@@ -1,6 +1,6 @@
 # Annexe K — Présentation du produit
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 
 ## Pourquoi existe-t-elle ?
 
@@ -48,6 +48,10 @@ Les disques des portables ne sont pas toujours faciles à démonter. La **clé U
 
 Chaque version de SecMet publie l’image de la clé et un petit outil, **SecMet Clé USB**, pour Linux et pour Windows. L’outil télécharge l’image, **vérifie sa signature**, ne propose que les clés USB (jamais les disques internes), écrit la clé puis la relit entièrement. Sous Windows, il tient en un seul fichier à lancer, sans installation. Voir [Fabriquer sa clé](../Fabriquer_sa_cle.md).
 
+## Plusieurs clés, un seul livrable
+
+Pour aller plus vite, un atelier peut traiter une même mission avec plusieurs clés : chaque clé clôture son lot. L’outil **SecMet Regroupement**, pour Linux et pour Windows, réunit ces lots en **un seul livrable** pour le client : une synthèse PDF (bilan, liste des machines par numéro de série, une ligne par disque) et les fichiers d’origine des lots, recopiés à l’identique. Il vérifie la signature de chaque lot, compte une seule fois un portable repassé sur une autre clé et signale une clé de signature inconnue. La synthèse n’ajoute pas de signature : chaque lot reste prouvé par son propre manifeste signé.
+
 ## Les mises à jour
 
 SecMet signale à l’opérateur qu’une nouvelle version est disponible, sans jamais l’imposer ni interrompre un effacement ; sans réseau, il fonctionne normalement. Sur un banc installé par paquet, la mise à jour s’installe depuis les Réglages ; sur la clé, elle est conservée et reprise à chaque démarrage. Chaque version est **signée** : SecMet refuse une mise à jour ou une image de clé qui aurait été modifiée.
@@ -65,6 +69,6 @@ SecMet signale à l’opérateur qu’une nouvelle version est disponible, sans 
 | Document | Objet |
 |----------|-------|
 | [Annexe G — Guide utilisateur](Annexe_G_guide_utilisateur.md) | Utilisation au quotidien |
-| [Annexe M — Clé live et lots persistants](Annexe_M_cle_live_lots.md) | Clé USB SecMet et lots |
+| [Annexe M — Clé live et lots persistants](Annexe_M_cle_live_lots.md) | Clé USB SecMet, lots et leur regroupement |
 | [Annexe N — Mises à jour et publication](Annexe_N_mises_a_jour.md) | Versions signées et mises à jour |
 | [Fabriquer sa clé](../Fabriquer_sa_cle.md) | Écrire une clé USB SecMet |

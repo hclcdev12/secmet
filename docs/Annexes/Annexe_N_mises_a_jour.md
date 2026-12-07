@@ -1,8 +1,8 @@
 # Annexe N — Mises à jour et publication des versions
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 >
-> **Statut** : **réalisée** (0.4.0, publiée le 2026-11-12) : releases GitHub du dépôt du code construites, signées et publiées par `package.yml` à chaque tag, chaîne locale `make release` / `make publish` (§N.7), binaire `secmet-release`, vérification dans l'application avec point jaune, version annoncée et lien vers la page de téléchargement (§N.2), bouton **Installer la mise à jour** pour les paquets `.deb` et `.rpm` (§N.5 ; l'AppImage reste manuelle, bouton masqué), versions de SecMet sur la clé live (§N.6), image de la clé et SecMet Clé USB dans chaque release (§N.7). Depuis la 0.4.1, l'installation depuis l'application est bloquée pendant toute opération et tant qu'un lot est ouvert (§N.1). Écarts avec la spécification initiale : la clé de version signe aussi en CI (§N.4). Depuis la 0.5.0, sur la clé, le déploiement au démarrage (`secmet-app-update`) applique la même garde : une version n'entre pas au milieu d'un lot ouvert sous une autre (§N.6).
+> **Statut** : **réalisée** (0.4.0, publiée le 2026-11-12) : releases GitHub du dépôt du code construites, signées et publiées par `package.yml` à chaque tag, chaîne locale `make release` / `make publish` (§N.7), binaire `secmet-release`, vérification dans l'application avec point jaune, version annoncée et lien vers la page de téléchargement (§N.2), bouton **Installer la mise à jour** pour les paquets `.deb` et `.rpm` (§N.5 ; l'AppImage reste manuelle, bouton masqué), versions de SecMet sur la clé live (§N.6), image de la clé et SecMet Clé USB dans chaque release (§N.7), SecMet Regroupement aussi depuis la 0.6.0 (17 fichiers par release, §N.3). Depuis la 0.4.1, l'installation depuis l'application est bloquée pendant toute opération et tant qu'un lot est ouvert (§N.1). Écarts avec la spécification initiale : la clé de version signe aussi en CI (§N.4). Depuis la 0.5.0, sur la clé, le déploiement au démarrage (`secmet-app-update`) applique la même garde : une version n'entre pas au milieu d'un lot ouvert sous une autre (§N.6).
 
 ---
 

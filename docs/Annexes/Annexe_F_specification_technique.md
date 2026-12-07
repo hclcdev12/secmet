@@ -1,13 +1,13 @@
 # Annexe F — Spécification technique
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 >
 > **Note** — Ce document décrit l'architecture et le fonctionnement technique du logiciel. Les besoins sont décrits dans les [annexes A](Annexe_A_besoins_fonctionnels.md) et [B](Annexe_B_besoins_non_fonctionnels.md), la clé USB et les lots dans l'[annexe M](Annexe_M_cle_live_lots.md), les mises à jour et la publication dans l'[annexe N](Annexe_N_mises_a_jour.md).
 
 | Champ | Valeur |
 |-------|--------|
 | **Produit** | SecMet |
-| **Version logicielle** | 0.4.0 |
+| **Version logicielle** | 0.6.7 |
 | **Identifiant application** | `com.secmet` |
 | **Paquet Debian** | `secmet` |
 | **Statut du document** | Spécification technique (v3) |
@@ -40,6 +40,11 @@ Lors du reconditionnement, du recyclage ou de la mise au rebut de matériel info
 - **v0.3.0** : accès matériel natifs (crate `secmet-device`), moteur de décision NIST (`secmet-core`), daemon privilégié à protocole (`secmet-helper`), attestation signée et PDF natif (`secmet-attest`), AppImage, réglages, interface traduite.
 - **v0.3.1 à v0.3.13** : vérification des mises à jour (`latest.json` signé) puis installation depuis l'application ; sort du support et « Marquer à détruire » ; lots persistants avec journal chaîné et manifeste signé ; clé USB SecMet (image `secmet-key_<version>_x86_64.img.xz` et livrable `secmet-live_<version>_x86_64.tar` publiés à chaque release), horloge du poste, nettoyage de la clé ; outil SecMet Clé USB pour Linux.
 - **v0.4.0** (12 novembre 2026) : SecMet Clé USB pour Windows (`.exe`), complétion de la GPT pendant l'écriture de la clé, convention de version unique (annexe N).
+- **v0.4.1** (20 novembre 2026) : classement NIST SP 800-88 Rev. 2, installation d'une mise à jour bloquée pendant une opération ou un lot ouvert, clé de signature jamais recréée en silence et clé publique jointe aux livrables, fenêtres « À propos », `.exe` autonome, `.rpm` Fedora 44, `secmet-verify` et `secmet-release` en binaires autonomes.
+- **v0.5.0 et v0.5.1** (23 et 24 novembre 2026) : clé USB sur Debian 13 (Secure Boot avec les autorités Microsoft 2011 et 2023), auto-contrôle signé du système de la clé, partitions système et données cachées à Windows, rebranchement de la clé après la veille, verrou exclusif du disque pendant tout l'effacement ; AppImage revue (installation du composant système en un mot de passe), interface et PDF retouchés.
+- **v0.6.0 à v0.6.2** (27 novembre au 1er décembre 2026) : SecMet Regroupement (`secmet-consolidate`, annexe M §M.12), certificats d'un poste dans `~/Documents/SecMet-Certificats`, livrables d'un lot rangés en `groupe/`, `certificats/`, `preuves/`, liste des machines par numéro de série.
+- **v0.6.3 à v0.6.5** (1er au 7 décembre 2026) : corrections de l'audit du code du 1er décembre (paquet de mise à jour dans un dossier privé, relecture des témoins avant la commande firmware, liste de confiance dans le regroupement, zones cachées ATA, droits udisks2 de la clé, montage par la clé démarrée, lots refusés s'ils sortent de leur dossier), ed25519-dalek 3.
+- **v0.6.6 et v0.6.7** (7 décembre 2026) : serde_json corrigé (RUSTSEC-2026-0650) ; réserves de la recette de la 0.6.6 (numéro de certificat d'un disque relancé, `secmet-verify --manifest` depuis le dossier du lot, date des PDF de lot, fuseau de la date PDF, libellés traduits).
 
 Les journaux de `shred-graphique` sont migrés automatiquement vers `~/.secmet_logs/`.
 
@@ -469,7 +474,7 @@ En mode clé (`SECMET_DATA_DIR`), la même arborescence vit sur `SECMET-DATA`, a
   "alg": "Ed25519", "key_id": "…", "public_key": "…",
   "payload": {
     "version": 1, "certificate_id": "SEC-…-sdc", "session_id": "SEC-…",
-    "issued_at": "…", "operator": "…", "software": "secmet 0.4.0",
+    "issued_at": "…", "operator": "…", "software": "secmet 0.6.7",
     "disk": {"name","model","serial","firmware","media","transport","capacity","size_bytes"},
     "erasure": {"method_code","method_label","nist_level","policy","outcome","started_at","finished_at","duration_seconds","caveats","disposition","disposition_reasons"},
     "validation": {"kind","seed","samples","anomalies","evidence_sha256","residual_signatures","verify_status"},
@@ -611,4 +616,4 @@ La clé USB SecMet, les lots persistants, les mises à jour signées avec instal
 
 ---
 
-*Document rédigé à partir de l'état du dépôt SecMet v0.4.0 (novembre 2026).*
+*Document rédigé à partir de l'état du dépôt SecMet v0.6.7 (décembre 2026).*

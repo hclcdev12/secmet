@@ -1,6 +1,6 @@
 # Annexe C — Plan de recette (critères d'acceptation)
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 
 Le produit est considéré **conforme aux besoins exprimés** ([Annexe A](Annexe_A_besoins_fonctionnels.md), [Annexe B](Annexe_B_besoins_non_fonctionnels.md)) lorsque les scénarios suivants sont validés par le client (ou son représentant) sur un banc de test représentatif.
 
@@ -20,7 +20,7 @@ Le produit est considéré **conforme aux besoins exprimés** ([Annexe A](Annexe
 | R-09 | Affichage du logo SecMet dans l'application et sur le PDF | Logo visible et lisible |
 | R-10 | Génération PDF avec sous-ensemble de disques cochés | PDF et JSON ne contiennent que les disques sélectionnés |
 | R-11 | Vérification post-effacement par relecture sur un effacement réussi | « Vérification : OK — N blocs relus, 0 anomalie » affiché ; en cas de KO, bouton « Détails vérification » accessible |
-| R-12 | Tentative de lancement sans bit setuid sur `pkexec` | Application refuse de démarrer, message d'erreur explicite |
+| R-12 | Tentative de lancement sans bit setuid sur `pkexec` | Application refuse de démarrer : fenêtre « SecMet ne peut pas démarrer » avec la consigne pour l'administrateur (`sudo chmod u+s …` ou réinstallation de `pkexec`), même texte sur la sortie d'erreur ; aucun repli sudo |
 | R-17 | Vérification d'un certificat hors ligne avec `secmet-verify` | Clé du banc inconnue → `clé non vérifiée`, code 1 ; avec `--trust <clé ou key_id>` → `VALIDE`, code 0 ; JSON altéré → `INVALIDE` |
 
 ## C.2 Scénarios souhaitables
@@ -32,7 +32,7 @@ Le produit est considéré **conforme aux besoins exprimés** ([Annexe A](Annexe
 | R-14 | SSD USB : effacement tenté | Aucune commande firmware envoyée à travers le pont ; écriture hôte, catégorie Clear, réserve « pont USB » sur le certificat |
 | R-15 | Poste sans `hdparm`, `nvme-cli` ni `smartmontools` | Inventaire, SMART et effacements firmware fonctionnent (accès natifs par le helper) |
 | R-16 | Validation TestDisk optionnelle après effacement réussi | Bouton **TestDisk** actif ; dialogue de sélection ; analyses séquentielles ; verdict dans le dialogue ; journal archivé dans la session ; voir [Annexe L](Annexe_L_validation_testdisk.md) |
-| R-18 | Premier lancement de l'AppImage sur un poste sans composant | Dialogue « Composant système requis », un mot de passe, helper + policy + TestDisk installés, inventaire affiché ; second lancement sans dialogue |
+| R-18 | Premier lancement de l'AppImage sur un poste sans composant | Dialogue « Installation de SecMet » (première utilisation, composant système à installer), un mot de passe, helper + policy + TestDisk installés, inventaire affiché ; second lancement sans dialogue |
 | R-19 | Réglages : changement de langue, de logo et du nom de l'opérateur | Fenêtre reconstruite dans la langue choisie ; certificats générés ensuite avec le logo choisi ; nom de l'opérateur pré-rempli dans le dialogue **Générer le PDF** ; réglages persistants |
 | R-20 | Disque ATA verrouillé par un mot de passe connu : bouton Déverrouiller | Avec le bon mot de passe, disque déverrouillé et mot de passe levé ; avec un mauvais mot de passe, refus du disque, aucune modification |
 | R-21 | Disque dont le SECURITY ERASE a été interrompu (mot de passe SecMet encore posé) | Au scan suivant, le mot de passe est levé automatiquement et le coffre nettoyé ; en cas de refus, l'entrée est mise de côté sans consommer d'autres tentatives |

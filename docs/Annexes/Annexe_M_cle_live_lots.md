@@ -1,8 +1,8 @@
 # Annexe M — Clé live et lots persistants
 
-> Documentation SecMet — v0.4.0
+> Documentation SecMet — v0.6.7
 >
-> **Statut** : **réalisée** (versions 0.3.4 à 0.4.0), sauf ce qui est classé hors périmètre (§M.10). La clé est publiée avec chaque release sous forme d'image prête à écrire (`secmet-key_<version>_x86_64.img.xz`), avec l'outil d'écriture SecMet Clé USB ([Fabriquer sa clé](../Fabriquer_sa_cle.md)). Les écarts restants entre la spécification initiale et le produit sont signalés dans le texte.
+> **Statut** : **réalisée** (versions 0.3.4 à 0.4.0, complétée jusqu'à la 0.6.7 : clé sur Debian 13 en 0.5.0, SecMet Regroupement en 0.6.0, livrables rangés par type en 0.6.2, corrections de l'audit du 2026-12-01 en 0.6.3 à 0.6.5), sauf ce qui est classé hors périmètre (§M.10). La clé est publiée avec chaque release sous forme d'image prête à écrire (`secmet-key_<version>_x86_64.img.xz`), avec l'outil d'écriture SecMet Clé USB ([Fabriquer sa clé](../Fabriquer_sa_cle.md)). Les écarts restants entre la spécification initiale et le produit sont signalés dans le texte.
 
 ---
 
