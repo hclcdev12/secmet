@@ -199,7 +199,12 @@ fn verify_manifest_file(path: &PathBuf, trusted: &[String], allow_untrusted: boo
             return 1;
         }
     };
-    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    // `parent()` d'un nom nu (« lot-manifest.json ») est le chemin vide,
+    // que `read_dir` refuse : c'est alors le dossier courant.
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
     let mut present = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.filter_map(|e| e.ok()) {
