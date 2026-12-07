@@ -135,7 +135,7 @@ Les laptops de récupération ont souvent une pile de BIOS épuisée (date en 20
 ## M.8 Adaptations de l'interface en mode clé live
 
 - Détection du mode clé live (présence de `SECMET-DATA`).
-- Le bandeau « Disque système non identifié », attendu sur un système live, est remplacé par un message propre au mode clé live, pour ne pas habituer les opérateurs à ignorer un avertissement.
+- Le bandeau « Disque système non identifié » est remplacé par le bandeau du lot, pour ne pas habituer les opérateurs à ignorer un avertissement. Depuis la 0.6.8 (recette 0.6.6, réserve 6), la partition système montée sur `/run/live/medium` fait de la clé le disque système : la racine est identifiée, ni bandeau ni réserve « disque système de l'hôte non identifié » sur les certificats ; ils restent pour une clé copiée en mémoire (`toram`) ou un démarrage réseau.
 - « Machine et équipement du banc » devient « Machine » sur les certificats.
 - Dialogue de lot au démarrage ; pas de bouton « Éteindre ce PC » (extinction par le menu du bureau).
 - Mises à jour : annoncées par le point jaune ; depuis la 0.4.1, le bouton **Installer la mise à jour** n'est proposé ni pendant une opération ni tant qu'un lot est ouvert (raison affichée, bouton **Clôturer le lot…**) : la nouvelle version n'entre qu'après la clôture du lot ([Annexe N](Annexe_N_mises_a_jour.md), §N.1). Depuis la 0.5.0, le déploiement au démarrage (`secmet-app-update`) applique la même garde : une version du magasin `app/` n'est pas déployée tant qu'un lot ouvert l'a été sous une autre version (le lot garde la sienne, message au journal, déploiement au démarrage qui suit la clôture ; §N.6).

@@ -38,7 +38,7 @@ Si vous aviez l'ancien paquet `shred-graphique`, au **premier lancement** de Sec
 |------|---------|
 | Barre de titre | « SecMet – Effacement sécurisé », icône **Réglages** (engrenage) |
 | Bandeau d'avertissement | Rappel permanent de l'irréversibilité |
-| Avis sur l'hôte | Visible seulement si la racine du système n'a pas pu être rattachée à un disque local (média live, ZFS) : le disque système n'est alors protégé que par le verrou exclusif du noyau, vérifiez la sélection |
+| Avis sur l'hôte | Visible seulement si la racine du système n'a pas pu être rattachée à un disque local (média live copié en mémoire ou démarré par le réseau, ZFS) : le disque système n'est alors protégé que par le verrou exclusif du noyau, vérifiez la sélection |
 | Ligne de sélection | **Tout sélectionner**, total de la capacité cochée |
 | Cartes disques | Case à cocher, nom, bouton **i** (identité, SMART, capacités), badge d'état (INACTIF, ANALYSE…, EN ATTENTE, EN COURS, ARRÊT…, ARRÊTÉ, TERMINÉ, ÉCHEC, À DÉTRUIRE, INDISPONIBLE, VERROUILLÉ, GELÉ), sous-titre (type, capacité, modèle, série, gelé, verrouillé, motif d'indisponibilité), barre de progression, bouton Stop, bouton **Marquer à détruire** (disque verrouillé ou en lecture seule) |
 | Bandeau de lot | En mode lot : lot en cours (identifiant, opérateur, nombre de machines ou de disques) et bouton **Clôturer** |
@@ -152,7 +152,7 @@ La clé USB SecMet s'écrit à partir de l'image publiée avec chaque version, a
 Sur la clé, les machines traitées successivement sont regroupées en **lots** :
 
 1. **Au démarrage**, SecMet propose d'**ouvrir un lot** (opérateur pré-rempli, référence client facultative) ou de continuer **sans lot**. Si un lot est déjà ouvert sur la clé, il propose **Continuer**, **Clôturer** ou (après clôture) **Nouveau lot**, et signale les machines **interrompues** par une coupure.
-2. Un **bandeau** rappelle le lot en cours (identifiant, opérateur, nombre de machines) avec un bouton **Clôturer** ; il remplace l'avis « disque système non identifié », attendu sur une clé live.
+2. Un **bandeau** rappelle le lot en cours (identifiant, opérateur, nombre de machines) avec un bouton **Clôturer** ; il remplace l'avis « disque système non identifié » si celui-ci apparaît (clé copiée en mémoire) ; depuis la 0.6.8, la clé est reconnue comme disque système et l'avis n'apparaît plus d'ordinaire.
 3. **Au lancement d'un effacement**, si la machine figure déjà dans le lot (même numéro de série, ou mêmes disques), SecMet demande **Remplacer**, **Ajouter quand même** ou **Annuler**. L'entrée est écrite sur la clé avant le premier bloc effacé.
 4. **En fin d'effacement**, les certificats de la machine (une page par disque, au nom de l'opérateur du lot) sont **générés automatiquement** dans le lot ; le message « Machine enregistrée au lot … » le confirme. Le bouton **Générer le PDF** n'a alors plus d'objet : il rappelle que les certificats sont déjà au lot et propose **Ouvrir le dossier** (les régénérer écraserait les fichiers enregistrés, et la clôture le refuserait). On peut alors éteindre la machine et passer à la suivante.
 5. **Horloge** : si la date du poste est antérieure à une référence connue (pile du BIOS épuisée), SecMet le signale au démarrage ; **Garder l'horloge du poste** laisse la date telle quelle, **Utiliser cette date** applique la date saisie à SecMet seulement. Dans les deux cas, et dès que l'horloge n'est pas synchronisée par le réseau, le certificat porte une réserve sur la date.

@@ -22,6 +22,14 @@ use crate::{DeviceError, Result};
 /// Points de montage dont le disque est le disque système.
 pub const SYSTEM_MOUNT_POINTS: &[&str] = &["/", "/boot", "/boot/efi", "/efi"];
 
+/// Points de montage du média d'un système live (live-boot de Debian et de
+/// la clé SecMet, casper d'Ubuntu, dracut de Fedora). La racine y est un
+/// overlay sans disque ; le disque qui porte ce média est le disque système.
+/// Copié en mémoire (`toram`) ou servi par le réseau (PXE, NFS), le média
+/// n'est pas un périphérique bloc local : la racine reste non identifiée.
+pub const LIVE_MEDIUM_MOUNT_POINTS: &[&str] =
+    &["/run/live/medium", "/cdrom", "/run/initramfs/live"];
+
 /// Profondeur maximale d'une pile dm-crypt sur LVM sur md…
 const MAX_STACK_DEPTH: usize = 16;
 
@@ -186,8 +194,10 @@ impl Protection {
 pub struct ProtectionReport {
     /// Par nom de disque entier.
     pub by_disk: BTreeMap<String, Protection>,
-    /// Le disque sous `/` a été identifié. Faux sur un système live (overlay,
-    /// NFS) : aucun disque n'est alors marqué système.
+    /// Le disque système a été identifié : celui sous `/`, ou sur un système
+    /// live celui qui porte le média ([`LIVE_MEDIUM_MOUNT_POINTS`]). Faux
+    /// sur un live copié en mémoire ou servi par le réseau (overlay, NFS) :
+    /// aucun disque n'est alors marqué système.
     pub root_traced: bool,
 }
 
@@ -240,9 +250,11 @@ pub fn protections(paths: &SysfsPaths, disks: &[DiskEntry]) -> Result<Protection
         let Some(name) = resolver.mount_device(mount)? else {
             continue; // proc, tmpfs, overlay, nfs… : aucun périphérique bloc local
         };
-        let system = SYSTEM_MOUNT_POINTS.contains(&mount.mount_point.as_str());
+        let point = mount.mount_point.as_str();
+        let live_medium = LIVE_MEDIUM_MOUNT_POINTS.contains(&point);
+        let system = live_medium || SYSTEM_MOUNT_POINTS.contains(&point);
         let physical = resolver.physical_disks(&name)?;
-        if mount.mount_point == "/" && !physical.is_empty() {
+        if (point == "/" || live_medium) && !physical.is_empty() {
             root_traced = true;
         }
         for disk in physical {
@@ -612,5 +624,30 @@ mod tests {
         fs::remove_dir(f.path("sys/class/block/sda/holders")).expect("rm");
         f.write("sys/class/block/sda/holders", "x");
         assert!(scan(&f).of("sda").held);
+    }
+
+    /// Clé SecMet (live-boot) : racine en overlay, partition système montée
+    /// sur `/run/live/medium` et partition de données ailleurs. La clé est le
+    /// disque système, la racine est identifiée (recette 0.6.6, réserve 6).
+    #[test]
+    fn live_medium_disk_is_the_system_disk() {
+        let f = Fixture::new();
+        f.disk("sda", "8:0", "pci0000:00/ata1/host0/target0:0:0/0:0:0:0")
+            .disk("sdb", "8:16", "pci0000:00/usb1/1-1/host6/target6:0:0/6:0:0:0")
+            .partition("sdb", "sdb2", "8:18")
+            .partition("sdb", "sdb3", "8:19");
+        prepare(
+            &f,
+            &mountinfo(&[
+                ("0:28", "/", "overlay", "overlay"),
+                ("8:18", "/run/live/medium", "ext4", "/dev/sdb2"),
+                ("8:19", "/media/secmet-data", "ext4", "/dev/sdb3"),
+            ]),
+            "",
+        );
+        let report = scan(&f);
+        assert!(report.root_traced);
+        assert!(report.of("sdb").hosts_system && report.of("sdb").mounted);
+        assert_eq!(report.of("sda"), Protection::default());
     }
 }
