@@ -208,7 +208,7 @@ Références : NIST SP 800-88 Rev. 2, *Guidelines for Media Sanitization* (26 se
 
 | Symptôme | Action |
 |----------|--------|
-| Avertissement / refus « pkexec sans bit setuid » au démarrage | `make fix-pkexec` (ou contacter l'admin système) ; **pas de repli sudo**, l'application refuse de démarrer (R-12) |
+| Fenêtre « SecMet ne peut pas démarrer » (pkexec absent ou sans bit setuid) | commande affichée à passer par l'administrateur (`sudo chmod u+s /usr/bin/pkexec`), ou `make fix-pkexec` en développement ; **pas de repli sudo** (R-12) |
 | Échec d'ouverture du PDF | Installer un lecteur PDF (`evince`, `okular`, `atril`) ; la génération elle-même n'a aucune dépendance externe |
 | Dépendances manquantes après un `dpkg -i` | `sudo apt-get install -f` |
 | Disque USB | Écriture hôte uniquement (Clear) ; voir [Limitations](#limitations) et l'[Annexe G](docs/Annexes/Annexe_G_guide_utilisateur.md) |

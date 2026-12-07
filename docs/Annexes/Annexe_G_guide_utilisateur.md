@@ -24,7 +24,7 @@ Le certificat indique la **méthode réellement obtenue** et sa catégorie **NIS
 
 Au démarrage, SecMet lance son helper privilégié via PolicyKit (`pkexec`) : la fenêtre s'ouvre immédiatement avec l'indication « Authentification administrateur en cours… » et reste réactive pendant l'invite. Le mot de passe vaut pour la session (`auth_admin_keep`) ; s'il expire, il peut être redemandé au clic sur une action.
 
-**Prérequis PolicyKit** : `pkexec` doit être installé avec le bit setuid et la policy `com.secmet.pkexec.helper` en place. Sinon l'application refuse de démarrer (`make fix-pkexec` puis `make verify-polkit` en environnement de développement, ou réinstallation du paquet sur le banc).
+**Prérequis PolicyKit** : `pkexec` doit être installé avec le bit setuid et la policy `com.secmet.pkexec.helper` en place. Sinon l'application refuse de démarrer : une fenêtre « SecMet ne peut pas démarrer » donne la commande à faire passer par l'administrateur (`sudo chmod u+s /usr/bin/pkexec`, ou réinstallation du paquet `pkexec`). En environnement de développement : `make fix-pkexec` puis `make verify-polkit`.
 
 **AppImage** : au premier lancement, un dialogue « Composant système requis » propose d'installer le helper, la policy PolicyKit et TestDisk ; un mot de passe, une seule fois par machine. Voir [Annexe H](Annexe_H_deploiement_banc.md).
 
@@ -204,7 +204,7 @@ Styles centralisés dans [`resources/secmet.css`](../../resources/secmet.css) (t
 
 ## Problèmes courants
 
-- **Refus « pkexec sans bit setuid » au démarrage** : pas de repli sudo ; `make fix-pkexec` ou contacter l'administrateur.
+- **Fenêtre « SecMet ne peut pas démarrer » (pkexec absent ou sans bit setuid)** : pas de repli sudo ; faire passer à l'administrateur la commande affichée (le texte se sélectionne et se copie).
 - **Disque INDISPONIBLE** : lire le motif dans le sous-titre (monté, swap, membre d'un volume, disque système, lecture seule). Démonter ou détacher, puis **Rafraîchir**.
 - **Disque INDISPONIBLE pour blocage** (motif dans le sous-titre) : verrouillé, badge VERROUILLÉ (Déverrouiller), compteur de tentatives expiré (cycle d'alimentation), sanitize en cours ou en échec (attendre ou CLEAR via le helper au prochain scan).
 - **GELÉ** : Dégeler puis Rafraîchir.

@@ -1,6 +1,22 @@
 //! Table de traduction `(fr, en, de)` — modèle disque, fenêtre Infos disque.
 
 pub(super) const TABLE: &[(&str, &str, &str)] = &[
+    // ── src/error.rs, src/main.rs (refus au démarrage) ──
+    (
+        "SecMet ne peut pas démarrer",
+        "SecMet cannot start",
+        "SecMet kann nicht starten",
+    ),
+    (
+        "SecMet obtient les droits d'administration par PolicyKit (commande pkexec), et cette commande est absente de cet ordinateur.\n\nDemandez à l'administrateur de l'ordinateur d'installer le paquet pkexec :\nsudo apt install pkexec",
+        "SecMet obtains administrator rights through PolicyKit (the pkexec command), and this command is missing from this computer.\n\nAsk the computer's administrator to install the pkexec package:\nsudo apt install pkexec",
+        "SecMet erhält Administratorrechte über PolicyKit (Befehl pkexec), und dieser Befehl fehlt auf diesem Computer.\n\nBitten Sie den Administrator des Computers, das Paket pkexec zu installieren:\nsudo apt install pkexec",
+    ),
+    (
+        "La commande pkexec ({path}) a perdu son bit setuid : PolicyKit ne peut plus accorder les droits d'administration, et SecMet en a besoin pour accéder aux disques.\n\nDemandez à l'administrateur de l'ordinateur de rétablir ce bit :\nsudo chmod u+s {path}\nou de réinstaller le paquet :\nsudo apt install --reinstall pkexec",
+        "The pkexec command ({path}) has lost its setuid bit: PolicyKit can no longer grant administrator rights, and SecMet needs them to access the disks.\n\nAsk the computer's administrator to restore this bit:\nsudo chmod u+s {path}\nor to reinstall the package:\nsudo apt install --reinstall pkexec",
+        "Der Befehl pkexec ({path}) hat sein Setuid-Bit verloren: PolicyKit kann keine Administratorrechte mehr erteilen, und SecMet benötigt sie für den Zugriff auf die Datenträger.\n\nBitten Sie den Administrator des Computers, dieses Bit wiederherzustellen:\nsudo chmod u+s {path}\noder das Paket neu zu installieren:\nsudo apt install --reinstall pkexec",
+    ),
     // ── src/disk.rs ──
     (
         "Ce disque est le disque système",

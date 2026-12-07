@@ -64,6 +64,42 @@ impl SecMetApp {
 
         app.run();
     }
+
+    /// Démarrage refusé : une seule fenêtre d'erreur, puis l'application se
+    /// termine quand elle est fermée. Aucune autre fenêtre, aucun helper.
+    pub fn run_startup_error(&self, message: &str) {
+        let message = message.to_string();
+        self.app.connect_activate(move |app| {
+            setup_css();
+            let dialog = gtk4::MessageDialog::builder()
+                .application(app)
+                .modal(true)
+                .message_type(gtk4::MessageType::Error)
+                .buttons(gtk4::ButtonsType::None)
+                .title(APP_NAME)
+                .text(tr("SecMet ne peut pas démarrer"))
+                .secondary_text(&message)
+                .build();
+            // Bouton dans la langue de SecMet, pas dans celle du système.
+            let close = dialog.add_button(&tr("Fermer"), gtk4::ResponseType::Close);
+            dialog.set_default_response(gtk4::ResponseType::Close);
+            // Consignes sélectionnables (l'administrateur copie les commandes) ;
+            // le titre ne l'est pas, sans quoi il prendrait le focus.
+            if let Some(label) = dialog
+                .message_area()
+                .last_child()
+                .and_then(|w| w.downcast::<Label>().ok())
+            {
+                label.set_selectable(true);
+            }
+            close.grab_focus();
+            apply_color_scheme_class(&dialog);
+            dialog.connect_response(|dialog, _| dialog.destroy());
+            dialog.present();
+        });
+        // Pas d'arguments de la ligne de commande : GApplication les refuserait.
+        self.app.run_with_args::<&str>(&[]);
+    }
 }
 
 /// Construit l'interface utilisateur principale
