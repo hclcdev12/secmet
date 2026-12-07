@@ -119,8 +119,11 @@ const FR: GroupTexts = GroupTexts {
     files_title: "Fichiers joints",
     files_intro: "Fichiers d'origine des lots, recopiés à l'identique dans sources/. Le \
                   manifeste signé de chaque lot fixe l'empreinte de chacun de ses certificats ; \
-                  il se vérifie avec secmet-verify --manifest. La liste complète des fichiers et \
-                  de leurs empreintes est dans {index}.",
+                  il se vérifie avec secmet-verify --manifest. Les PDF des lots (groupe/, \
+                  certificats/) sont des copies de lecture : la signature ne les couvre pas et \
+                  leur contenu n'est pas garanti, seuls les certificats JSON signés font foi. La \
+                  liste complète des fichiers, de leurs empreintes et de ce qui est signé est \
+                  dans {index}.",
     file_columns: ["FICHIER", "SHA-256"],
     footer_notice: "SecMet © {year} — Synthèse de regroupement non signée : seuls les manifestes \
                     et certificats signés joints font foi.",
@@ -179,7 +182,10 @@ const EN: GroupTexts = GroupTexts {
     files_title: "Attached files",
     files_intro: "Original lot files, copied unchanged into sources/. Each lot's signed \
                   manifest fixes the digest of every one of its certificates; check it with \
-                  secmet-verify --manifest. The full list of files and digests is in {index}.",
+                  secmet-verify --manifest. The lot PDFs (groupe/, certificats/) are reading \
+                  copies: the signature does not cover them and their content is not \
+                  guaranteed; only the signed JSON certificates are authoritative. The full list \
+                  of files, digests and what is signed is in {index}.",
     file_columns: ["FILE", "SHA-256"],
     footer_notice: "SecMet © {year} — Unsigned grouping summary: only the attached signed \
                     manifests and certificates are authoritative.",
@@ -245,8 +251,11 @@ const DE: GroupTexts = GroupTexts {
     files_title: "Beigefügte Dateien",
     files_intro: "Originaldateien der Lose, unverändert nach sources/ kopiert. Das signierte \
                   Manifest jedes Loses legt den Hashwert jedes seiner Zertifikate fest; geprüft \
-                  wird es mit secmet-verify --manifest. Die vollständige Liste der Dateien und \
-                  Hashwerte steht in {index}.",
+                  wird es mit secmet-verify --manifest. Die PDF-Dateien der Lose (groupe/, \
+                  certificats/) sind Lesekopien: Die Signatur deckt sie nicht ab, ihr Inhalt ist \
+                  nicht garantiert; maßgeblich sind allein die signierten JSON-Zertifikate. Die \
+                  vollständige Liste der Dateien, Hashwerte und signierten Dateien steht in \
+                  {index}.",
     file_columns: ["DATEI", "SHA-256"],
     footer_notice: "SecMet © {year} — Nicht signierte Übersicht: Maßgeblich sind allein die \
                     beigefügten signierten Manifeste und Zertifikate.",
@@ -701,17 +710,18 @@ pub fn render_grouping(
         ),
         MUTED,
     );
-    // Par lot, les fichiers qui en portent la preuve : le manifeste signé
-    // (il fixe l'empreinte de chaque certificat), le PDF du lot et la clé
-    // publique. La liste complète est dans l'index JSON.
+    // Par lot, les fichiers qui en portent la preuve, vérifiés : le
+    // manifeste signé (il fixe l'empreinte de chaque certificat) et la clé
+    // publique. Le PDF du lot n'est pas signé : il n'est pas listé ici comme
+    // une preuve (audit du 2026-12-01). La liste complète est dans l'index.
     let file_rows: Vec<LotRow> = index
         .lots
         .iter()
         .flat_map(|l| l.files.iter())
         .filter(|f| {
-            f.path.ends_with(crate::consolidation::MANIFEST_SUFFIX)
-                || f.path.ends_with("-lot.pdf")
-                || f.path.ends_with(".pub")
+            f.signed
+                && (f.path.ends_with(crate::consolidation::MANIFEST_SUFFIX)
+                    || f.path.ends_with(".pub"))
         })
         .map(|f| row(&[f.path.clone(), f.sha256.clone()], &FILE_W, 1, INK))
         .collect();

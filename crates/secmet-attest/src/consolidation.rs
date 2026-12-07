@@ -50,6 +50,10 @@ pub struct SourceFile {
     pub path: PathBuf,
     /// SHA-256 du contenu.
     pub sha256: String,
+    /// Couvert par la signature du lot et vérifié : manifeste, attestations,
+    /// clé publique jointe. Les PDF et autres fichiers ne le sont pas : ce
+    /// sont des copies de lecture, qui ont pu être modifiées.
+    pub signed: bool,
 }
 
 /// Un lot clôturé, vérifié.
@@ -183,7 +187,12 @@ fn lot_files(root: &Path, rel: &Path, files: &mut Vec<SourceFile>) -> Result<(),
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            files.push(SourceFile { name, path, sha256 });
+            files.push(SourceFile {
+                name,
+                path,
+                sha256,
+                signed: false,
+            });
         }
     }
     Ok(())
@@ -240,6 +249,19 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
     let mut files = Vec::new();
     lot_files(dir, Path::new(""), &mut files)?;
     files.sort_by(|a, b| a.name.cmp(&b.name));
+    // Fichiers vérifiés ci-dessus (manifeste, attestations) ; la clé
+    // publique l'est juste après.
+    let mut checked: Vec<PathBuf> = vec![manifest_path.clone()];
+    checked.extend(
+        signed
+            .payload
+            .certificates
+            .iter()
+            .map(|e| proofs.join(format!("{}.json", safe_filename(&e.certificate_id)))),
+    );
+    for f in &mut files {
+        f.signed = checked.contains(&f.path);
+    }
     // La clé publique jointe doit être celle qui a signé le lot : le
     // client l'inscrit dans sa liste de confiance.
     for f in files.iter().filter(|f| {
@@ -255,6 +277,13 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
                 f.path.display()
             ));
         }
+    }
+    for f in files.iter_mut().filter(|f| f.name.ends_with(".pub")) {
+        f.signed = f
+            .name
+            .rsplit('/')
+            .next()
+            .is_some_and(|n| n.starts_with("cle-publique-secmet-"));
     }
     Ok(SourceLot {
         dir: dir.to_path_buf(),
@@ -915,6 +944,10 @@ pub struct IndexFile {
     pub path: String,
     /// SHA-256.
     pub sha256: String,
+    /// Couvert par la signature du lot et vérifié (manifeste, attestations,
+    /// clé publique) ; `false` : copie de lecture (PDF), non garantie.
+    #[serde(default)]
+    pub signed: bool,
 }
 
 /// Certificat dans l'index.
@@ -970,6 +1003,7 @@ impl Grouping {
                         .map(|f| IndexFile {
                             path: self.source_path(li, f),
                             sha256: f.sha256.clone(),
+                            signed: f.signed,
                         })
                         .collect(),
                 })
@@ -1207,6 +1241,28 @@ pub(crate) mod tests {
         assert_eq!(lot.certificates.len(), 1);
         // Manifeste, PDF du lot, attestation, PDF de session, clé publique.
         assert_eq!(lot.files.len(), 5);
+        // Signés et vérifiés : manifeste, attestation, clé publique ; les PDF
+        // sont des copies de lecture.
+        for f in &lot.files {
+            assert_eq!(f.signed, !f.name.ends_with(".pdf"), "{}", f.name);
+        }
+        // Un PDF modifié ne fait pas refuser le lot (rien ne le couvre)
+        // mais reste marqué non signé, dans l'index aussi.
+        let pdf = dir.join("groupe").join("L-A-lot.pdf");
+        fs::write(&pdf, b"%PDF autre contenu").unwrap();
+        let lot = load_lot(&dir).unwrap();
+        let g = build(vec![lot], &trust()).unwrap();
+        let index = g.index("2026-12-04 10:00:00", "test");
+        let file = index.lots[0]
+            .files
+            .iter()
+            .find(|f| f.path.ends_with("L-A-lot.pdf"))
+            .unwrap();
+        assert!(!file.signed);
+        assert!(index.lots[0]
+            .files
+            .iter()
+            .any(|f| f.signed && f.path.ends_with(MANIFEST_SUFFIX)));
 
         // Attestation modifiée : signature invalide.
         let cert = dir.join("preuves").join("SEC-L-A-0-sda.json");
