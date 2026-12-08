@@ -83,8 +83,32 @@ pub struct Server {
 
 /// Connexions simultanées acceptées (l'UI en tient trois ou quatre).
 const MAX_CONNECTIONS: usize = 32;
-/// Délai de lecture accordé à une connexion non encore authentifiée.
+/// Délai accordé à une connexion pour s'authentifier, depuis son
+/// acceptation : une échéance unique, pas un délai par lecture.
 const UNAUTHENTICATED_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Lecture d'une connexion avec une échéance d'ensemble tant qu'elle n'est
+/// pas authentifiée : un octet toutes les 29 s ne la garde plus ouverte
+/// indéfiniment (32 connexions ainsi occupées empêchaient l'interface de se
+/// reconnecter pour suivre ou annuler un job ; audit de sécurité du
+/// 2026-12-07, L7). `deadline` à `None` : plus d'échéance.
+struct DeadlineReader {
+    stream: UnixStream,
+    deadline: Option<Instant>,
+}
+
+impl std::io::Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.stream.set_read_timeout(Some(left))?;
+        }
+        self.stream.read(buf)
+    }
+}
 /// Délai d'écriture : une UI qui ne lit plus ne bloque pas le daemon.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Sans aucune connexion ni job pendant ce délai, le daemon s'arrête de
@@ -246,7 +270,10 @@ impl Server {
         let Ok(read_half) = stream.try_clone() else {
             return;
         };
-        let mut reader = BufReader::new(read_half);
+        let mut reader = BufReader::new(DeadlineReader {
+            stream: read_half,
+            deadline: Some(Instant::now() + UNAUTHENTICATED_READ_TIMEOUT),
+        });
         let mut conn = Connection {
             authenticated: false,
             peer,
@@ -271,6 +298,7 @@ impl Server {
             let outcome = self.dispatch(&mut conn, request);
             if conn.authenticated && !was_authenticated {
                 // Authentifiée : les opérations longues n'ont plus de délai.
+                reader.get_mut().deadline = None;
                 let _ = conn
                     .writer
                     .lock()
@@ -1114,4 +1142,51 @@ fn serve(args: &[String]) -> Result<()> {
         let _ = stdout.flush();
     }
     server.run(listener)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// Échéance d'ensemble : un pair qui envoie au compte-gouttes est coupé
+    /// à l'échéance, pas relancé à chaque octet (L7).
+    #[test]
+    fn the_authentication_deadline_is_global() {
+        let (mut peer, ours) = UnixStream::pair().unwrap();
+        let mut reader = DeadlineReader {
+            stream: ours,
+            deadline: Some(Instant::now() + Duration::from_millis(300)),
+        };
+        let mut byte = [0u8; 1];
+        let start = Instant::now();
+        let mut got = 0;
+        loop {
+            peer.write_all(b"x").unwrap();
+            match reader.read(&mut byte) {
+                Ok(1) => got += 1,
+                Ok(_) => panic!("fin de flux inattendue"),
+                Err(e) => {
+                    assert!(matches!(
+                        e.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    ));
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(start.elapsed() < Duration::from_secs(5), "jamais coupé");
+        }
+        assert!(got > 0);
+        assert!(start.elapsed() >= Duration::from_millis(300));
+
+        // Sans échéance (authentifié) : lecture normale, l'octet envoyé
+        // juste avant la coupure d'abord.
+        reader.deadline = None;
+        peer.write_all(b"y").unwrap();
+        let mut rest = [0u8; 2];
+        reader.read_exact(&mut rest).unwrap();
+        assert_eq!(&rest, b"xy");
+    }
 }
