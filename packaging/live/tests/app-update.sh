@@ -292,6 +292,20 @@ run
 check "0.3.11 (lien) écartée, 0.3.10 déployée" "0.3.10" "$(deployed)"
 check "copie de travail supprimée" "absente" "$([ -e "$T/run/secmet-app-update.d" ] && echo présente || echo absente)"
 
+echo "# lot.json en lien symbolique : lot ouvert, version inconnue (N1)"
+setup 0.3.9 0.3.10
+lot L-20261120-AAAA open 0.3.10
+mv "$T/data/lots/L-20261120-AAAA/lot.json" "$T/lotjson"
+ln -s "$T/lotjson" "$T/data/lots/L-20261120-AAAA/lot.json"
+run
+check "rien déployé" "" "$(deployed)"
+
+echo "# fichier spécial (tube) dans le dossier d'une version : jamais lu, aucun blocage (N1)"
+setup 0.3.9 0.3.10
+mkfifo "$T/data/app/0.3.10/SHA256SUMS"
+run
+check "pas de blocage, 0.3.10 traitée sans le tube" "0.3.10" "$(deployed)"
+
 echo "# partition non montée : sortie silencieuse"
 setup 0.3.7 0.3.10
 FAKE_MOUNTED=0 run

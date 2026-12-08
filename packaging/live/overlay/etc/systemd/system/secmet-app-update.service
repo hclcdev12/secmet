@@ -13,6 +13,8 @@ ConditionPathIsMountPoint=/media/secmet-data
 
 [Service]
 Type=oneshot
+# Jamais de démarrage bloqué par la partition de données (audit, N1).
+TimeoutStartSec=10min
 ExecStart=/usr/local/bin/secmet-app-update
 
 [Install]

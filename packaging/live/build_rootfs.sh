@@ -214,7 +214,11 @@ echo "secmet:$PASSWORD" | in_chroot chpasswd
 # Dossiers de montage de la clé (fstab dans l'overlay).
 mkdir -p "$ROOTFS/media/secmet-data" "$ROOTFS/media/secmet-export"
 
-cp -a "$SRC/packaging/live/overlay/." "$ROOTFS/"
+# Propriétaires non conservés : tout appartient à root dans l'image (avec
+# -a seul, les fichiers gardaient l'uid du dépôt sur la machine de
+# construction, 1001 dans l'image 0.6.7 ; 1000 aurait donné à l'opérateur
+# des scripts lancés par root ; audit de sécurité du 2026-12-07).
+cp -a --no-preserve=ownership "$SRC/packaging/live/overlay/." "$ROOTFS/"
 # Bits d'exécution posés ici, quel que soit l'état du dépôt d'origine : un
 # crochet initramfs ou de veille non exécutable est ignoré en silence
 # (constaté le 2026-11-06 : initrd de 184 Mo au lieu de 75 sur GitHub).

@@ -54,10 +54,16 @@ installed=$(dpkg-query -W -f='${Version}' secmet 2>/dev/null | sed 's/~.*//')
 # (format couvert par un test de src/lot.rs). Statut illisible : ouvert.
 open_lots() {
     for f in "$LOTS"/*/lot.json; do
-        [ -f "$f" ] || continue
-        st=$(sed -n 's/^  "status": "\([a-z_]*\)",\{0,1\}$/\1/p' "$f" | head -1)
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        # Lien ou fichier spécial : illisible, donc lot ouvert sous une
+        # version inconnue (rien n'est déployé), jamais suivi.
+        if [ -L "$f" ] || [ ! -f "$f" ]; then
+            printf '%s ?\n' "$(basename "$(dirname "$f")")"
+            continue
+        fi
+        st=$(timeout 10 sed -n 's/^  "status": "\([a-z_]*\)",\{0,1\}$/\1/p' "$f" | head -1)
         case "$st" in closed|abandoned) continue ;; esac
-        sw=$(sed -n 's/^  "software": "secmet \([^" ]*\)",\{0,1\}$/\1/p' "$f" | head -1)
+        sw=$(timeout 10 sed -n 's/^  "software": "secmet \([^" ]*\)",\{0,1\}$/\1/p' "$f" | head -1)
         printf '%s %s\n' "$(basename "$(dirname "$f")")" "${sw:-?}"
     done
 }
@@ -110,11 +116,20 @@ for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
     # signature) ; un lien symbolique n'est pas recopié.
     rm -rf "$STAGE"
     mkdir -m 700 -p "$STAGE/app/$version" || continue
+    # cp -P ne suit pas un lien remplacé entre le test et la copie ; un
+    # fichier remplacé par un tube bloquerait cp : 120 s au plus. Dans la
+    # copie (dossier de root, sans course), tout ce qui n'est pas un fichier
+    # ordinaire fait écarter la version.
     for f in "$dir"/*; do
-        [ -f "$f" ] && [ ! -L "$f" ] && cp -- "$f" "$STAGE/app/$version/" 2>/dev/null
+        [ -f "$f" ] && [ ! -L "$f" ] && timeout 120 cp -P -- "$f" "$STAGE/app/$version/" 2>/dev/null
     done
     dir="$STAGE/app/$version"
     deb="$dir/$(basename "$deb")"
+    odd=$(find "$dir" -mindepth 1 ! -type f 2>/dev/null | head -1)
+    if [ -n "$odd" ]; then
+        logger -t secmet-app-update "dossier app/$version : $(basename "$odd") n'est pas un fichier ordinaire, version ignorée"
+        continue
+    fi
     [ -f "$deb" ] || continue
     tv=$(date +%s)
     if ! secmet-release verify "$dir" "$@" --file "$(basename "$deb")" >/dev/null 2>&1; then

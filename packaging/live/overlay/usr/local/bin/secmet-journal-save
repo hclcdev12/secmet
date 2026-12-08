@@ -5,6 +5,10 @@
 # Lecture depuis un autre poste : simple fichier texte.
 DATA=/media/secmet-data
 mountpoint -q "$DATA" || exit 0
+# Partitions de la clé démarrée non garanties (secmet-key-mounts n'a pas pu
+# retirer le montage d'une autre clé) : rien n'est écrit. Le crochet de
+# veille appelle ce script directement, sans le Requires= du service (L8).
+systemctl -q is-failed secmet-key-mounts.service 2>/dev/null && exit 0
 . "${SECMET_LIB:-/usr/local/lib/secmet}/root-dir.sh"
 BOOT=$(tr -d - < /proc/sys/kernel/random/boot_id)
 # État des écritures en attente vers la clé (diagnostic des « Filesystems

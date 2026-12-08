@@ -31,7 +31,7 @@ fresh() {
 echo "root-dir"
 fresh
 check "dossier absent : créé, écriture" "écrit" "$(enter "$T/data")"
-check "créé en 0700" "700" "$(stat -c %a "$T/data/logs/system")"
+check "créé en 0755 (lisible par l'opérateur)" "755" "$(stat -c %a "$T/data/logs/system")"
 check "fichier écrit dedans" "x" "$(cat "$T/data/logs/system/f")"
 check "dossier existant : écriture" "écrit" "$(enter "$T/data")"
 
@@ -65,6 +65,11 @@ check "logs/system d'un autre propriétaire : refus" "refusé" "$(SECMET_ROOT_UI
 fresh
 check "composant « .. » : refus" "refusé" "$( ( . "$LIB"; secmet_enter_root_dir "$T/data" logs .. && echo écrit ) 2>/dev/null || echo refusé)"
 check "composant avec / : refus" "refusé" "$( ( . "$LIB"; secmet_enter_root_dir "$T/data" logs/system && echo écrit ) 2>/dev/null || echo refusé)"
+
+fresh
+rm -rf "$T/data/logs"
+check "logs absent : refus, rien créé" "refusé" "$(enter "$T/data")"
+check "logs jamais créé par root" "absent" "$([ -e "$T/data/logs" ] && echo présent || echo absent)"
 
 if [ "$failures" -gt 0 ]; then
     echo "root-dir : $failures échec(s)"

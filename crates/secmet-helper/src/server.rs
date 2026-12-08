@@ -126,7 +126,7 @@ impl Server {
     /// le dossier configuré. Un `--vault-dir` explicite (tests) est respecté.
     fn vault(&self) -> PasswordVault {
         if self.config.vault_dir == Path::new(crate::vault::DEFAULT_DIR) {
-            PasswordVault::at(crate::vault::resolve(&self.config.vault_dir))
+            PasswordVault::new(crate::vault::resolve(&self.config.vault_dir))
         } else {
             PasswordVault::new(self.config.vault_dir.clone())
         }

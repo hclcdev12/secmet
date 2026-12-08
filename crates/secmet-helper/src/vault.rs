@@ -21,42 +21,41 @@ pub const KEY_VAULT_SUBDIR: &str = "vault";
 /// udisks monte sous `/media/<utilisateur>/`.
 pub const KEY_DATA_MOUNT: &str = "/media/secmet-data";
 
-/// Où vit le coffre.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Location {
-    /// Dossier sûr.
-    Dir(PathBuf),
-    /// Sur la clé, aucun coffre durable n'est sûr : le mot de passe d'un
-    /// SECURITY ERASE interrompu serait perdu (mémoire) ou posé sur un
-    /// support douteux. L'étape ATA Security est alors refusée avant de
-    /// toucher au disque, le plan passe à son repli.
-    Unavailable(String),
-}
-
 /// Dossier effectif du coffre : `/media/secmet-data/vault` quand le système
 /// a démarré depuis une clé SecMet, sinon `default`.
 ///
 /// Sur un système live, `/var/lib` est en mémoire : un SECURITY ERASE
 /// interrompu par une coupure laisserait le disque verrouillé avec un mot
-/// de passe perdu au redémarrage. Sur la clé, le coffre suit la machine,
-/// sur la partition de données de la clé DÉMARRÉE : son point de montage
-/// fixe, monté depuis le disque du support live (audit de sécurité du
-/// 2026-12-07, H2 : l'étiquette `SECMET-DATA` désignait n'importe quel
+/// de passe perdu au redémarrage. Sur la clé, le coffre suit donc la
+/// machine, sur la partition de données de la clé DÉMARRÉE : son point de
+/// montage fixe, monté depuis le disque du support live (audit de sécurité
+/// du 2026-12-07, H2 : l'étiquette `SECMET-DATA` désignait n'importe quel
 /// système de fichiers monté sous ce nom, y compris une image fabriquée).
+///
+/// Partition absente (clé pas encore remontée après une veille, démarrage
+/// en mémoire puis clé retirée) ou douteuse : repli sur `default`, en
+/// mémoire, réservé à root, avec un avertissement. L'effacement n'est pas
+/// pénalisé (décision du 2026-12-08) ; seule une coupure pendant un
+/// SECURITY ERASE perdrait alors le mot de passe, comme avant la 0.6.8.
 /// Sur un poste installé, une clé SecMet branchée n'est qu'un disque parmi
 /// d'autres : le coffre reste sur le poste.
-pub fn resolve(default: &Path) -> Location {
+pub fn resolve(default: &Path) -> PathBuf {
     if !running_on_secmet_key() {
-        return Location::Dir(default.to_path_buf());
+        return default.to_path_buf();
     }
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    match key_mount(&mountinfo, Path::new("/sys/class/block")) {
-        Err(e) => Location::Unavailable(e),
+    let refused = match key_mount(&mountinfo, Path::new("/sys/class/block")) {
+        Err(e) => e,
         Ok(mount) => match secure_key_dir(&mount) {
-            Ok(dir) => Location::Dir(dir),
-            Err(e) => Location::Unavailable(format!("{} : {e}", mount.display())),
+            Ok(dir) => return dir,
+            Err(e) => format!("{} : {e}", mount.display()),
         },
-    }
+    };
+    eprintln!(
+        "coffre ATA : partition de la clé non utilisable ({refused}) ; repli sur {} (en mémoire)",
+        default.display()
+    );
+    default.to_path_buf()
 }
 
 /// Lanceur de session de l'image de la clé SecMet (`packaging/live/overlay`) :
@@ -154,7 +153,7 @@ pub fn secure_key_dir(mount: &Path) -> io::Result<PathBuf> {
 /// Coffre des mots de passe en attente.
 #[derive(Debug, Clone)]
 pub struct PasswordVault {
-    location: Location,
+    dir: PathBuf,
 }
 
 /// Ouvre sans jamais suivre de lien symbolique.
@@ -184,22 +183,12 @@ fn legacy(serial: &str) -> String {
 impl PasswordVault {
     /// Coffre dans `dir`.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self {
-            location: Location::Dir(dir.into()),
-        }
+        Self { dir: dir.into() }
     }
 
-    /// Coffre à l'emplacement résolu (voir [`resolve`]).
-    pub fn at(location: Location) -> Self {
-        Self { location }
-    }
-
-    /// Répertoire, s'il est utilisable.
-    pub fn dir(&self) -> Option<&Path> {
-        match &self.location {
-            Location::Dir(dir) => Some(dir),
-            Location::Unavailable(_) => None,
-        }
+    /// Répertoire.
+    pub fn dir(&self) -> &Path {
+        &self.dir
     }
 
     fn file_for(dir: &Path, serial: &str) -> PathBuf {
@@ -227,17 +216,8 @@ impl PasswordVault {
 
     /// Enregistre durablement le mot de passe de `serial`. Rend la main
     /// seulement quand le fichier et le répertoire sont synchronisés.
-    /// Refusé si le coffre n'est pas utilisable : l'étape ATA Security ne
-    /// pose alors aucun mot de passe.
     pub fn store(&self, serial: &str, password: &Password) -> io::Result<PathBuf> {
-        let dir = match &self.location {
-            Location::Dir(dir) => dir,
-            Location::Unavailable(why) => {
-                return Err(io::Error::other(format!(
-                    "coffre des mots de passe ATA indisponible ({why}) : ATA Security non lancé"
-                )))
-            }
-        };
+        let dir = &self.dir;
         Self::ensure_dir(dir)?;
         let final_path = Self::file_for(dir, serial);
         let tmp_path = final_path.with_extension("pw.tmp");
@@ -264,9 +244,7 @@ impl PasswordVault {
 
     /// Relit le mot de passe de `serial`, s'il existe.
     pub fn load(&self, serial: &str) -> io::Result<Option<Password>> {
-        let Some(dir) = self.dir() else {
-            return Ok(None);
-        };
+        let dir = self.dir();
         let Some(path) = Self::existing(dir, serial) else {
             return Ok(None);
         };
@@ -284,9 +262,7 @@ impl PasswordVault {
     /// il n'est plus retenté automatiquement (le compteur de tentatives ATA
     /// est précieux) mais reste consultable (`<nom>.pw.failed`).
     pub fn mark_failed(&self, serial: &str) -> io::Result<()> {
-        let Some(dir) = self.dir() else {
-            return Ok(());
-        };
+        let dir = self.dir();
         let Some(path) = Self::existing(dir, serial) else {
             return Ok(());
         };
@@ -299,9 +275,7 @@ impl PasswordVault {
 
     /// Retire l'enregistrement de `serial` (après un erase réussi).
     pub fn remove(&self, serial: &str) -> io::Result<()> {
-        let Some(dir) = self.dir() else {
-            return Ok(());
-        };
+        let dir = self.dir();
         let Some(path) = Self::existing(dir, serial) else {
             return Ok(());
         };
@@ -316,9 +290,7 @@ impl PasswordVault {
     /// Noms des fichiers ayant un mot de passe en attente (sans `.pw`).
     pub fn pending(&self) -> io::Result<Vec<String>> {
         let mut out = Vec::new();
-        let Some(dir) = self.dir() else {
-            return Ok(out);
-        };
+        let dir = self.dir();
         let entries = match fs::read_dir(dir) {
             Ok(e) => e,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
@@ -356,11 +328,7 @@ mod tests {
             0o600
         );
         assert_eq!(
-            fs::metadata(vault.dir().unwrap())
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
+            fs::metadata(vault.dir()).unwrap().permissions().mode() & 0o777,
             0o700
         );
         assert_eq!(vault.pending().unwrap(), ["57442d57582f3131203232"]);
@@ -430,21 +398,6 @@ mod tests {
         fs::write(&secret, [7u8; 32]).unwrap();
         std::os::unix::fs::symlink(&secret, dir.join(name2)).unwrap();
         assert!(vault.load("S2").is_err());
-    }
-
-    /// Coffre indisponible (clé sans partition de données sûre) : aucun
-    /// mot de passe n'est enregistré, donc aucun n'est posé.
-    #[test]
-    fn an_unavailable_vault_refuses_to_store() {
-        let vault = PasswordVault::at(Location::Unavailable("test".into()));
-        let err = vault
-            .store("S1", &Password::from_ascii("x").unwrap())
-            .unwrap_err();
-        assert!(err.to_string().contains("indisponible"), "{err}");
-        assert!(vault.load("S1").unwrap().is_none());
-        vault.remove("S1").unwrap();
-        vault.mark_failed("S1").unwrap();
-        assert!(vault.pending().unwrap().is_empty());
     }
 
     const MOUNTINFO: &str = "\
@@ -533,7 +486,7 @@ mod key_dir_tests {
         }
         assert_eq!(
             resolve(Path::new("/var/lib/secmet/x")),
-            Location::Dir(PathBuf::from("/var/lib/secmet/x"))
+            PathBuf::from("/var/lib/secmet/x")
         );
     }
 

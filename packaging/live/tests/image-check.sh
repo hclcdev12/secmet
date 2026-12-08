@@ -87,7 +87,7 @@ check() { # <nom> <attendu> <obtenu>
 }
 setup() {
     rm -rf "$T/run" "$T/medium" "$T/data" "$T/tree"
-    mkdir -p "$T/run" "$T/medium/live" "$T/data" "$T/tree/live"
+    mkdir -p "$T/run" "$T/medium/live" "$T/data/logs" "$T/tree/live"
     : > "$T/mounts"; : > "$T/logger"; : > "$T/calls"; rm -f "$T/calls.trust"
     echo squashfs > "$T/medium/live/filesystem.squashfs"
     echo squashfs > "$T/tree/live/filesystem.squashfs"
@@ -118,7 +118,7 @@ if [[ -z "${SECMET_RELEASE_BIN:-}" ]]; then
     run
     check "altérée : rapport" "altered" "$(status)"
     check "altérée : écart au journal" "1" "$(grep -c 'altered .*boot/grub/grub.cfg : empreinte différente' "$T/logger")"
-    check "données non montées : pas de copie" "no" "$([[ -e "$T/data/logs" ]] && echo yes || echo no)"
+    check "données non montées : pas de copie" "no" "$([[ -e "$T/data/logs/system" ]] && echo yes || echo no)"
 
     # 3. toram : support non monté, partition retrouvée par étiquette, montée
     #    en lecture seule puis démontée.

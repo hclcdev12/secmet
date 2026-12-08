@@ -543,6 +543,8 @@ pub fn main() -> i32 {
         );
         if data_mounted(&paths) {
             data_try = None;
+            // Incident clos : le même refus sera journalisé au suivant.
+            last_data_error.clear();
         } else if !exhausted {
             let chosen = data_id.as_deref().map(|id| {
                 choose_partition(
@@ -552,9 +554,16 @@ pub fn main() -> i32 {
                 )
             });
             if let Some(Err(e)) = &chosen {
-                if e != "non revenue" && *e != last_data_error {
-                    log(&format!("partition de données {e}"));
-                    last_data_error = e.clone();
+                if e != "non revenue" {
+                    if *e != last_data_error {
+                        log(&format!("partition de données {e}"));
+                        last_data_error = e.clone();
+                    }
+                    // Refus (plusieurs clés) : tables GPT relues une fois
+                    // par 30 s seulement, comme après les tentatives
+                    // épuisées (pas d'ouverture des disques chaque seconde
+                    // pendant un effacement).
+                    data_try = Some((PathBuf::new(), std::time::Instant::now(), DATA_RETRIES));
                 }
             }
             if let Some(Ok(data)) = chosen {
