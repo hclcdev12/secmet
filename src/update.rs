@@ -118,12 +118,31 @@ pub fn state_path() -> Option<PathBuf> {
     Some(crate::paths::config_file(STATE_FILE))
 }
 
-/// État enregistré ; vide si absent ou illisible.
+/// État enregistré ; vide si absent ou illisible. Le `latest.json`
+/// enregistré est revérifié à chaque lecture (audit de sécurité du
+/// 2026-12-07, L13) : il désigne la version proposée, ses adresses, et le
+/// `latest.json` recopié sur la clé.
 pub fn load_state() -> UpdateState {
-    state_path()
+    let state: UpdateState = state_path()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    verified_state(state, &trusted_release_keys())
+}
+
+/// Ne garde de `state` que ce qui est signé : un `latest.json` dont la
+/// signature ou la clé ne passent plus est oublié, et l'adresse de
+/// déménagement du canal est celle de ce `latest.json` vérifié, jamais une
+/// valeur du fichier.
+fn verified_state(mut state: UpdateState, trusted: &[String]) -> UpdateState {
+    state.latest = state.latest.filter(|signed| {
+        release::verify_latest(signed, trusted).is_ok_and(|verified| verified.trusted)
+    });
+    state.moved_to = state
+        .latest
+        .as_ref()
+        .and_then(|signed| signed.payload.moved_to.clone());
+    state
 }
 
 /// Enregistrement silencieux : un échec n'empêche pas l'affichage.
@@ -271,6 +290,47 @@ mod tests {
                 "https://github.com/hclcdev12/secmet/releases/download/v9.9.9/SHA256SUMS".into(),
             moved_to: None,
         }
+    }
+
+    /// `update-state.json` modifié : `latest` altéré ou signé par une clé
+    /// inconnue oublié, déménagement du canal non signé ignoré (L13).
+    #[test]
+    fn the_saved_state_is_verified_again_on_load() {
+        let key = SigningIdentity::from_seed(&[5u8; 32]);
+        let trusted = vec![key.public_key_hex()];
+        let mut moved = latest("9.9.9");
+        moved.moved_to = Some("https://example.org/latest.json".into());
+        let good = release::sign_latest(&key, &moved).unwrap();
+        let state = UpdateState {
+            latest: Some(good.clone()),
+            moved_to: Some("https://attaquant.example/latest.json".into()),
+            ..UpdateState::default()
+        };
+        let kept = verified_state(state, &trusted);
+        assert_eq!(kept.latest, Some(good.clone()));
+        assert_eq!(
+            kept.moved_to.as_deref(),
+            Some("https://example.org/latest.json")
+        );
+
+        let mut tampered = good.clone();
+        tampered.payload.sha256sums_url = "https://attaquant.example/SHA256SUMS".into();
+        let state = UpdateState {
+            latest: Some(tampered),
+            moved_to: Some("https://attaquant.example/latest.json".into()),
+            ..UpdateState::default()
+        };
+        let dropped = verified_state(state, &trusted);
+        assert_eq!(dropped.latest, None);
+        assert_eq!(dropped.moved_to, None);
+
+        let other = SigningIdentity::from_seed(&[8u8; 32]);
+        let foreign = release::sign_latest(&other, &moved).unwrap();
+        let state = UpdateState {
+            latest: Some(foreign),
+            ..UpdateState::default()
+        };
+        assert_eq!(verified_state(state, &trusted).latest, None);
     }
 
     #[test]

@@ -24,7 +24,7 @@
 
 ### Réalisation
 
-- `src/update.rs` : adresse du canal (`SECMET_UPDATE_URL`, réglage `update_url`, `moved_to` signé, défaut), téléchargement avec délai de 8 s et corps borné à 64 Kio, `latest.json` accepté seulement si signé par une clé de `RELEASE_PUBLIC_KEYS`, état dans `update-state.json` du dossier de configuration (`~/.config/secmet/`, ou `config/` de la partition de données sur la clé) (`checked_at`, dernier `latest` valide, erreur).
+- `src/update.rs` : adresse du canal (`SECMET_UPDATE_URL`, réglage `update_url`, `moved_to` signé, défaut), téléchargement avec délai de 8 s et corps borné à 64 Kio, `latest.json` accepté seulement si signé par une clé de `RELEASE_PUBLIC_KEYS`, état dans `update-state.json` du dossier de configuration (`~/.config/secmet/`, ou `config/` de la partition de données sur la clé) (`checked_at`, dernier `latest` valide, erreur). Depuis la 0.6.8 (audit de sécurité du 2026-12-07, L13), le `latest` enregistré est revérifié (signature, clé de version connue) à chaque lecture de l'état, et oublié s'il ne passe plus ; l'adresse de déménagement est reprise de ce `latest` vérifié, jamais du fichier : une modification de `update-state.json` ne change ni la version proposée, ni ses adresses, ni le `latest.json` recopié sur la clé.
 - `src/ui/update_ui.rs` : vérification sur un fil dédié au démarrage si plus de 24 h se sont écoulées, minuteur horaire (robuste à la veille), pastille `update-dot` en surimpression de l'engrenage.
 - Client HTTPS : `ureq` avec `rustls` et les racines `webpki-roots` (pas d'OpenSSL de l'hôte, compatible AppImage).
 
