@@ -92,6 +92,8 @@ for cmd in partprobe mkfs.exfat; do
     printf '#!/bin/sh\necho "%s $*" >> "$FAKE_CALLS"\n' "$cmd" > "$BIN/$cmd"
 done
 printf '#!/bin/sh\n' > "$BIN/sleep"
+# blkid -p : type lu sur l'export ($FAKE_BLKID, vide : aucun).
+printf '#!/bin/sh\nprintf "%%s" "${FAKE_BLKID:-}"\n' > "$BIN/blkid"
 cat > "$BIN/logger" <<'SH'
 #!/bin/sh
 shift 2
@@ -167,7 +169,24 @@ check "reprise : journalisée" logged "interrompu au démarrage précédent"
 check "reprise faite : marqueur retiré" test ! -e "$DATA/state/export-growing"
 mkdir -p "$DATA/state"; : > "$DATA/state/export-growing"
 run reprise-illisible aucun echec 1000
-check "reprise sur un export illisible : reformaté" formatted
+check "reprise sur un export illisible sans exFAT : reformaté" formatted
+mkdir -p "$DATA/state"; : > "$DATA/state/export-growing"
+FAKE_BLKID=exfat run reprise-exfat-abime aucun echec 1000
+check "reprise sur un exFAT illisible : jamais reformaté" eval '! formatted'
+check "exFAT illisible : marqueur retiré" test ! -e "$DATA/state/export-growing"
+cp "$BIN/sfdisk" "$BIN/sfdisk.ok"
+cat > "$BIN/sfdisk" <<'SH'
+#!/bin/sh
+case "$*" in
+    *Device,End*) printf 'Device End\n%s 4000000\n' "$FAKE_EXP" ;;
+    *Device,Start*) printf 'Device Start\n%s 2048000\n' "$FAKE_EXP" ;;
+    *-N*) cat > /dev/null; exit 1 ;;
+esac
+SH
+run sfdisk-echec fstab "" 3000000
+check "sfdisk en échec : rien de formaté" eval '! formatted'
+check "sfdisk en échec : marqueur retiré" test ! -e "$DATA/state/export-growing"
+cp "$BIN/sfdisk.ok" "$BIN/sfdisk"
 mkdir -p "$DATA/state"; : > "$DATA/state/export-growing"
 run reprise-plein fstab "rapport.pdf" 1000
 check "reprise sur un export qui a reçu un fichier : jamais reformaté" eval '! formatted'

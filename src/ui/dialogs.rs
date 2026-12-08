@@ -580,9 +580,9 @@ pub(super) fn show_confirmation_dialog_async(
         hint.set_xalign(0.0);
         hint.set_markup(&tr(
             "<small>⏱ Rapide ≈ 2× moins long. Une seule passe suffit (NIST SP 800-88).\n\
-             Ce choix ne vaut que pour l'effacement par écriture : disques durs, et disques sans \
-             commande firmware utilisable (pont USB, par exemple). Les SSD passent d'abord par \
-             leurs commandes firmware.</small>",
+             Ce choix ne vaut que pour l'effacement par écriture : disques sans commande firmware \
+             utilisable (pont USB, par exemple), ou en repli. Les commandes firmware passent \
+             d'abord quand le disque en offre.</small>",
         ));
 
         row.append(&combo);

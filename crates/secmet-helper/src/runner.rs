@@ -668,6 +668,9 @@ struct StepContext<'a> {
     index: usize,
     /// Dernière validation effectuée, conservée même si elle a échoué.
     last_validation: Option<ValidationSummary>,
+    /// Disque en mode Failure pas encore sorti : le prochain sanitize est
+    /// d'abord lancé sans canaris ([`ErasePlan::exit_sanitize_failure`]).
+    exit_failure_pending: bool,
 }
 
 fn run_firmware_step(
@@ -678,6 +681,19 @@ fn run_firmware_step(
 ) -> Result<canary::ValidationReport, StepFailure> {
     let label = step.method.label();
     let block_size = target.block_size();
+    if ctx.exit_failure_pending && step.method.is_sanitize() {
+        // Le disque refuse les écritures tant qu'il est en mode Failure : un
+        // premier sanitize, sans canaris, l'en sort ; il est relancé
+        // ensuite avec canaris et validation.
+        ctx.handle
+            .set_cancellable(target.firmware_cancellable(step.method));
+        let mut phase = Phase::new(ctx.handle, ctx.sink, ctx.index, &label, "failure-exit", 0);
+        let result = target.run_firmware(step.method, &mut phase);
+        ctx.handle.set_cancellable(true);
+        result?;
+        target.flush()?;
+        ctx.exit_failure_pending = false;
+    }
     if step.verification.write_canaries {
         let mut phase = Phase::new(
             ctx.handle,
@@ -910,6 +926,7 @@ pub fn run_plan(
         disposition_guidance: Vec::new(),
     };
     let mut traces = Vec::new();
+    let mut exit_failure_pending = plan.exit_sanitize_failure;
     for (index, step) in plan.steps().enumerate() {
         if handle.is_cancelled() {
             report.outcome = Outcome::Cancelled;
@@ -921,8 +938,10 @@ pub fn run_plan(
             sink,
             index,
             last_validation: None,
+            exit_failure_pending,
         };
         let (step_report, trace) = run_step(target, step, &mut ctx);
+        exit_failure_pending = ctx.exit_failure_pending;
         let outcome = step_report.outcome;
         report.steps.push(step_report);
         traces.push(trace);
@@ -1019,6 +1038,11 @@ pub mod memory {
         pub writes: u64,
         /// Nombre de `flush`.
         pub flushes: u64,
+        /// Mode Failure : écritures refusées jusqu'à une commande firmware
+        /// réussie.
+        pub sanitize_failed: bool,
+        /// Commandes firmware reçues.
+        pub firmware_runs: u32,
     }
 
     impl MemoryDisk {
@@ -1036,6 +1060,8 @@ pub mod memory {
                 reads_failing: None,
                 writes: 0,
                 flushes: 0,
+                sanitize_failed: false,
+                firmware_runs: 0,
             }
         }
 
@@ -1091,6 +1117,9 @@ pub mod memory {
 
         fn write_blocks(&mut self, lba: u64, data: &[u8]) -> io::Result<()> {
             let range = self.range(lba, data.len())?;
+            if self.sanitize_failed {
+                return Err(io::Error::from_raw_os_error(libc::EIO));
+            }
             self.writes += 1;
             if !self.drop_writes {
                 self.data[range].copy_from_slice(data);
@@ -1131,6 +1160,8 @@ pub mod memory {
                 }
             }
             observer.progress(100);
+            self.firmware_runs += 1;
+            self.sanitize_failed = false;
             self.reads_failing = self.reads_fail_after_firmware;
             self.transient = std::mem::take(&mut self.transient_after_firmware);
             Ok(())
@@ -1195,6 +1226,31 @@ mod tests {
             Verdict::Ready(plan) => *plan,
             other => panic!("plan attendu, obtenu {other:?}"),
         }
+    }
+
+    /// Disque en mode Failure (M3) : refuse les écritures, donc les
+    /// canaris ; un premier sanitize sans canaris l'en sort, puis le
+    /// sanitize normal est validé par ses canaris.
+    #[test]
+    fn a_disk_in_sanitize_failure_mode_is_first_brought_out_of_it() {
+        let mut caps = caps(true, false);
+        caps.nvme.as_mut().unwrap().sanitize_state = secmet_core::taxonomy::SanitizeState::Failed;
+        let mut plan = plan_for(&caps, Preferences::default());
+        assert!(plan.exit_sanitize_failure);
+        small_sampling(&mut plan);
+        let mut disk = MemoryDisk::new(512, BLOCKS, 0xAB);
+        disk.sanitize_failed = true;
+        let report = run(&mut disk, &plan);
+        assert_eq!(report.outcome, Outcome::Success, "{report:?}");
+        assert_eq!(disk.firmware_runs, 2);
+        assert!(disk.writes > 0, "canaris écrits après la sortie");
+
+        // Sans la sortie (avant correction) : les canaris échouent.
+        plan.exit_sanitize_failure = false;
+        let mut disk = MemoryDisk::new(512, BLOCKS, 0xAB);
+        disk.sanitize_failed = true;
+        let report = run(&mut disk, &plan);
+        assert_ne!(report.outcome, Outcome::Success);
     }
 
     fn small_sampling(plan: &mut ErasePlan) {

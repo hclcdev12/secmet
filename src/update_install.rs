@@ -442,6 +442,21 @@ fn store_for_key(
     sums_text: &str,
     sig_text: &str,
 ) -> Result<(), String> {
+    // Vérifié avant de créer quoi que ce soit : un dossier sans
+    // latest.json compterait comme une version complète au ménage.
+    // latest.json signé de cette version : secmet-app-update le revérifie au
+    // démarrage ; sans lui, la version y était écartée sans rien dire
+    // (audit de logique du 2026-12-08, L7).
+    let signed = crate::update::load_state()
+        .latest
+        .filter(|signed| signed.payload.version == version)
+        .ok_or_else(|| {
+            format!(
+                "latest.json signé de la version {version} absent : relancez « Vérifier \
+                 maintenant », puis l'installation"
+            )
+        })?;
+    let text = serde_json::to_string_pretty(&signed).map_err(|e| e.to_string())?;
     let dir = store.join(version);
     fs::create_dir_all(&dir).map_err(|e| {
         if e.kind() == std::io::ErrorKind::PermissionDenied {
@@ -460,19 +475,7 @@ fn store_for_key(
     fs::copy(package, dir.join(name)).map_err(|e| format!("{} : {e}", dir.display()))?;
     fs::write(dir.join(release::SUMS_FILE), sums_text).map_err(|e| e.to_string())?;
     fs::write(dir.join(release::SUMS_SIGNATURE_FILE), sig_text).map_err(|e| e.to_string())?;
-    // latest.json signé de cette version : secmet-app-update le revérifie au
-    // démarrage ; sans lui, la version y était écartée sans rien dire
-    // (audit de logique du 2026-12-08, L7).
-    let signed = crate::update::load_state()
-        .latest
-        .filter(|signed| signed.payload.version == version)
-        .ok_or_else(|| {
-            format!(
-                "latest.json signé de la version {version} absent : relancez « Vérifier \
-                 maintenant », puis l'installation"
-            )
-        })?;
-    let text = serde_json::to_string_pretty(&signed).map_err(|e| e.to_string())?;
+    // Écrit en dernier : sa présence marque une version complète.
     fs::write(dir.join(release::LATEST_FILE), text).map_err(|e| e.to_string())?;
     prune_store(store, crate::update::INSTALLED_VERSION);
     Ok(())
@@ -494,17 +497,19 @@ fn prune_store(store: &Path, running: &str) {
     }
 }
 
-/// Le dossier contient-il le paquet de la version (`secmet_<v>.*.deb`) ?
+/// Le dossier contient-il le paquet de la version (`secmet_<v>.*.deb`) et
+/// `latest.json`, écrit en dernier (copie complète) ?
 fn has_package(dir: &Path, version: &str) -> bool {
     let prefix = format!("secmet_{version}.");
-    fs::read_dir(dir).is_ok_and(|entries| {
-        entries.filter_map(|e| e.ok()).any(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with("_amd64.deb"))
-                && e.path().is_file()
+    dir.join(release::LATEST_FILE).is_file()
+        && fs::read_dir(dir).is_ok_and(|entries| {
+            entries.filter_map(|e| e.ok()).any(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with(&prefix) && n.ends_with("_amd64.deb"))
+                    && e.path().is_file()
+            })
         })
-    })
 }
 
 /// Sous-dossiers de `store` qui sont des versions `X.Y.Z`.
@@ -583,12 +588,17 @@ mod tests {
             fs::create_dir(&dir).unwrap();
             if v != "0.6.8" {
                 fs::write(dir.join(format!("secmet_{v}.ubuntu24.04_amd64.deb")), b"x").unwrap();
+                fs::write(dir.join(release::LATEST_FILE), b"{}").unwrap();
+            } else {
+                // Copie interrompue : paquet sans latest.json.
+                fs::write(dir.join(format!("secmet_{v}.ubuntu24.04_amd64.deb")), b"x").unwrap();
             }
         }
         prune_store(store, "0.6.5");
         let mut left = list_versions(store);
         left.sort();
-        // 0.6.8 incomplète : ni comptée ni supprimée ; 0.6.5 en cours.
+        // 0.6.8 incomplète (sans latest.json) : ni comptée ni supprimée ;
+        // 0.6.5 en cours.
         assert_eq!(left, ["0.6.5", "0.6.6", "0.6.7", "0.6.8"]);
         prune_store(store, "0.6.7");
         let mut left = list_versions(store);

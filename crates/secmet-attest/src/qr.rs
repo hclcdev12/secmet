@@ -123,7 +123,9 @@ mod tests {
     /// Pire cas d'une attestation bornée : listes pleines, champs longs.
     fn worst_case() -> crate::model::Attestation {
         let mut a = sample();
-        a.certificate_id = "SEC-20261231-ZZZZ-nvme0n1".into();
+        // Numéros de 8 caractères depuis la 0.6.8, nœud et passage longs.
+        a.certificate_id = "SEC-20261231-ZZZZZZZZ-nvme10n1-12".into();
+        a.session_id = "SEC-20261231-ZZZZZZZZ".into();
         a.operator = "Opérateur avec un nom particulièrement long pour le test".into();
         a.software = "secmet 10.20.30 (build 2026-12-31 abcdef0123456789)".into();
         a.disk.model = "WDC WD40EFRX-68WT0N0 Red NAS Hard Drive Edition 4TB".into();

@@ -319,8 +319,14 @@ fn inspect_nvme(
         });
     // La page SMART / Health est obligatoire (NVMe 1.0+).
     let health = nvme.health()?;
-    // Liste des actifs absente (NVMe 1.0) : NN, par prudence.
-    let active = nvme.active_namespace_count().ok();
+    // Espaces de noms : alloués (attachés ou non) si le contrôleur gère les
+    // namespaces, sinon actifs ; liste absente ou vide : NN, par prudence.
+    let listed = if controller.namespace_management {
+        nvme.allocated_namespace_count()
+    } else {
+        nvme.active_namespace_count()
+    };
+    let active = listed.ok().filter(|&n| n > 0);
     caps.nvme = Some(from_device::nvme_caps(
         &controller,
         &namespace,

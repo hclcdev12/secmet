@@ -101,7 +101,7 @@ pub fn parse_input(text: &str) -> Option<DateTime<Local>> {
     NaiveDateTime::parse_from_str(text, INPUT_FORMAT)
         .or_else(|_| NaiveDateTime::parse_from_str(text, STAMP_FORMAT))
         .ok()
-        .and_then(|naive| Local.from_local_datetime(&naive).single())
+        .and_then(|naive| Local.from_local_datetime(&naive).earliest())
 }
 
 /// Date de construction du logiciel : date de modification de l'exécutable

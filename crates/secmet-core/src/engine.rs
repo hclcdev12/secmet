@@ -279,6 +279,11 @@ pub struct ErasePlan {
     /// Santé du support à la décision, pour le verdict final
     /// ([`crate::disposition`]).
     pub health: HealthFacts,
+    /// Disque en mode Failure (dernier sanitize en échec) : il refuse les
+    /// écritures, donc les canaris. La première étape sanitize est d'abord
+    /// lancée une fois sans canaris pour l'en sortir, puis normalement
+    /// (canaris, commande, validation) : le certificat garde sa preuve.
+    pub exit_sanitize_failure: bool,
 }
 
 impl ErasePlan {
@@ -410,9 +415,21 @@ pub fn decide(
     if sanitize_failed {
         available.retain(|s| s.method.is_sanitize());
         if available.is_empty() {
+            // Sanitize seulement écartés (disque gelé, pont USB) : leurs
+            // consignes (mise en veille, branchement natif) le débloquent.
+            let mut guidance: Vec<Guidance> = excluded
+                .iter()
+                .filter(|e| e.method.is_sanitize())
+                .map(|e| e.reason.guidance())
+                .collect();
+            if guidance.is_empty() {
+                guidance.push(Guidance::ClearSanitizeFailure);
+            }
+            guidance.sort();
+            guidance.dedup();
             return Ok(Verdict::Blocked {
                 reasons: vec![Blocker::SanitizeFailed],
-                guidance: vec![Guidance::ClearSanitizeFailure],
+                guidance,
             });
         }
     }
@@ -478,6 +495,7 @@ pub fn decide(
         recommend_destroy: destroy_reasons(target, policy),
         notes,
         health: target.health,
+        exit_sanitize_failure: sanitize_failed,
     })))
 }
 
@@ -1402,6 +1420,19 @@ mod tests {
             panic!("plan attendu");
         };
         assert!(plan.steps().all(|s| s.method.is_sanitize()), "{plan:?}");
+
+        // Sanitize écartés par le gel : consigne de mise en veille.
+        let mut frozen = sata_hdd();
+        let ata = frozen.ata.as_mut().unwrap();
+        ata.sanitize_state = SanitizeState::Failed;
+        ata.sanitize_frozen = true;
+        let Verdict::Blocked { guidance, .. } = plan_or_verdict(&frozen) else {
+            panic!("blocage attendu");
+        };
+        assert!(
+            !guidance.contains(&Guidance::ClearSanitizeFailure),
+            "{guidance:?}"
+        );
 
         // Avec un autre blocage, le mode Failure est cité aussi.
         let mut both = sata_hdd();

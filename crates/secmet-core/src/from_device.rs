@@ -102,7 +102,8 @@ pub fn ata_caps(
 /// sanitize, la page de santé et le nombre d'espaces de noms actifs
 /// (Identify CNS 02h ; `None` si le contrôleur ne le donne pas).
 ///
-/// Plusieurs espaces de noms : d'après les actifs. NN (Identify Controller)
+/// Plusieurs espaces de noms : d'après la liste (alloués si le contrôleur
+/// gère les namespaces, sinon actifs ; 0 compte comme inconnu). NN (Identify Controller)
 /// n'est que l'identifiant maximal possible, 32 ou 128 sur bien des disques
 /// à un seul espace (audit de logique du 2026-12-08, M5) ; il ne sert que si
 /// la liste des actifs manque, par prudence.
@@ -121,7 +122,10 @@ pub fn nvme_caps(
         format_supported: controller.format.supported,
         format_crypto_erase: controller.format.crypto_erase,
         format_erases_all_namespaces: controller.format.erase_all_namespaces,
-        multiple_namespaces: active_namespaces.unwrap_or(controller.namespace_count) > 1,
+        multiple_namespaces: active_namespaces
+            .filter(|&n| n > 0)
+            .unwrap_or(controller.namespace_count)
+            > 1,
         sanitize_state: sanitize.state.into(),
         read_only: health.read_only(),
     }

@@ -69,6 +69,8 @@ pub struct Server {
     shutdown: AtomicBool,
     /// Connexions acceptées et encore ouvertes.
     connections: AtomicUsize,
+    /// Parmi elles, celles pas encore authentifiées.
+    unauthenticated: AtomicUsize,
     /// Retraits de zone cachée en cours : le daemon ne s'arrête pas et
     /// ne met pas le poste en veille pendant que `ignore_hpa` est modifié
     /// et qu'un disque est retiré du noyau.
@@ -83,6 +85,10 @@ pub struct Server {
 
 /// Connexions simultanées acceptées (l'UI en tient trois ou quatre).
 const MAX_CONNECTIONS: usize = 32;
+/// Connexions non authentifiées simultanées : les autres places restent à
+/// l'interface, même si un programme se reconnecte en boucle sans
+/// s'authentifier (audit de sécurité du 2026-12-07, L7).
+const MAX_UNAUTHENTICATED: usize = 8;
 /// Délai accordé à une connexion pour s'authentifier, depuis son
 /// acceptation : une échéance unique, pas un délai par lecture.
 const UNAUTHENTICATED_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -118,6 +124,14 @@ const IDLE_EXIT: Duration = Duration::from_secs(600);
 const ACCEPT_POLL: Duration = Duration::from_millis(200);
 
 /// Décrémente le compteur de connexions à la fermeture, quoi qu'il arrive.
+struct UnauthenticatedGuard<'a>(&'a Server);
+
+impl Drop for UnauthenticatedGuard<'_> {
+    fn drop(&mut self) {
+        self.0.unauthenticated.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 struct ConnectionGuard<'a>(&'a Server);
 
 impl Drop for ConnectionGuard<'_> {
@@ -163,6 +177,7 @@ impl Server {
             config,
             shutdown: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
+            unauthenticated: AtomicUsize::new(0),
             hidden_area_removals: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
             socket_inode: Mutex::new(None),
@@ -227,11 +242,14 @@ impl Server {
         while !self.should_stop() {
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if self.connections.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    if self.connections.load(Ordering::SeqCst) >= MAX_CONNECTIONS
+                        || self.unauthenticated.load(Ordering::SeqCst) >= MAX_UNAUTHENTICATED
+                    {
                         drop(stream);
                         continue;
                     }
                     self.connections.fetch_add(1, Ordering::SeqCst);
+                    self.unauthenticated.fetch_add(1, Ordering::SeqCst);
                     let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(UNAUTHENTICATED_READ_TIMEOUT));
                     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
@@ -259,6 +277,9 @@ impl Server {
     }
 
     fn handle_connection(&self, stream: UnixStream) {
+        // Place « non authentifiée » rendue à l'authentification ou à la
+        // fermeture, quel que soit le chemin de sortie.
+        let mut unauthenticated = Some(UnauthenticatedGuard(self));
         let peer = match polkit::peer_credentials(&stream) {
             Ok(peer) => peer,
             Err(_) => return,
@@ -299,6 +320,7 @@ impl Server {
             if conn.authenticated && !was_authenticated {
                 // Authentifiée : les opérations longues n'ont plus de délai.
                 reader.get_mut().deadline = None;
+                unauthenticated.take();
                 let _ = conn
                     .writer
                     .lock()

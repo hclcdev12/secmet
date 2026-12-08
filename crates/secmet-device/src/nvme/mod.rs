@@ -226,6 +226,14 @@ impl<'a> NvmeDevice<'a> {
         )?)
     }
 
+    /// Nombre d'espaces de noms alloués, attachés ou non (Identify CNS 10h,
+    /// contrôleurs à gestion des namespaces, OACS bit 3).
+    pub fn allocated_namespace_count(&self) -> Result<u32> {
+        Ok(decode::active_namespace_count(
+            &self.run(identify(0x10, 0))?,
+        )?)
+    }
+
     /// SMART / Health Information log.
     pub fn health(&self) -> Result<HealthLog> {
         let log = self.run(get_log_page(

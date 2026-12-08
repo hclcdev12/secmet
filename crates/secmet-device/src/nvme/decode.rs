@@ -88,6 +88,9 @@ pub struct IdentifyController {
     pub format: FormatCaps,
     /// NN, octets 516..520 : nombre de namespaces.
     pub namespace_count: u32,
+    /// OACS bit 3 : gestion des namespaces (un namespace peut être alloué
+    /// sans être attaché, donc absent de la liste des actifs).
+    pub namespace_management: bool,
 }
 
 /// Décode Identify Controller.
@@ -114,6 +117,7 @@ pub fn identify_controller(data: &[u8]) -> Result<IdentifyController, DecodeErro
             crypto_erase: fna & (1 << 2) != 0,
         },
         namespace_count: le_u32(data, 516),
+        namespace_management: oacs & (1 << 3) != 0,
     })
 }
 
@@ -139,8 +143,8 @@ impl IdentifyNamespace {
     }
 }
 
-/// Nombre d'espaces de noms actifs, depuis la liste Identify CNS 02h
-/// (identifiants actifs, croissants, terminés par 0 ; 1024 au plus).
+/// Nombre d'espaces de noms d'une liste d'identifiants Identify (CNS 02h,
+/// actifs ; CNS 10h, alloués) : croissants, terminés par 0, 1024 au plus.
 pub fn active_namespace_count(data: &[u8]) -> Result<u32, DecodeError> {
     require(data, IDENTIFY_SIZE, "NVMe Active Namespace ID list")
         .map_err(|e| decode_err(e, "NVMe Active Namespace ID list"))?;

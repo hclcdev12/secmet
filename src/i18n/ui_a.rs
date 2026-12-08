@@ -322,9 +322,9 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Klassisch — 3 Zufallsdurchgänge + Nullen",
     ),
     (
-        "<small>⏱ Rapide ≈ 2× moins long. Une seule passe suffit (NIST SP 800-88).\nCe choix ne vaut que pour l'effacement par écriture : disques durs, et disques sans commande firmware utilisable (pont USB, par exemple). Les SSD passent d'abord par leurs commandes firmware.</small>",
-        "<small>⏱ Fast ≈ 2× shorter. A single pass is enough (NIST SP 800-88).\nThis choice only applies to erasure by writing: hard disks, and disks with no usable firmware command (behind a USB bridge, for example). SSDs go through their firmware commands first.</small>",
-        "<small>⏱ Schnell ≈ 2× kürzer. Ein einziger Durchgang genügt (NIST SP 800-88).\nDiese Wahl gilt nur für das Löschen durch Schreiben: Festplatten und Datenträger ohne nutzbaren Firmware-Befehl (z. B. hinter einer USB-Brücke). SSDs durchlaufen zuerst ihre Firmware-Befehle.</small>",
+        "<small>⏱ Rapide ≈ 2× moins long. Une seule passe suffit (NIST SP 800-88).\nCe choix ne vaut que pour l'effacement par écriture : disques sans commande firmware utilisable (pont USB, par exemple), ou en repli. Les commandes firmware passent d'abord quand le disque en offre.</small>",
+        "<small>⏱ Fast ≈ 2× shorter. A single pass is enough (NIST SP 800-88).\nThis choice only applies to erasure by writing: disks with no usable firmware command (behind a USB bridge, for example), or as a fallback. Firmware commands come first when the disk offers them.</small>",
+        "<small>⏱ Schnell ≈ 2× kürzer. Ein einziger Durchgang genügt (NIST SP 800-88).\nDiese Wahl gilt nur für das Löschen durch Schreiben: Datenträger ohne nutzbaren Firmware-Befehl (z. B. hinter einer USB-Brücke) oder als Rückfallebene. Firmware-Befehle haben Vorrang, wenn der Datenträger sie anbietet.</small>",
     ),
     (
         "<span size='large' weight='bold'>🔄 Opération en cours...</span>",

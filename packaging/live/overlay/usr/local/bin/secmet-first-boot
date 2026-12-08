@@ -84,7 +84,15 @@ if [ -z "$LOOK" ]; then
     else
         rmdir "$MNT"
         MNT=
-        # Formatage inachevé : illisible, à refaire.
+        # Reprise sur un export illisible : à refaire seulement s'il ne
+        # porte plus de système exFAT reconnaissable (formatage inachevé).
+        # Un exFAT abîmé (débranchement brutal après qu'il a reçu des
+        # livrables) n'est jamais reformaté.
+        if [ "$RESUME" = yes ] && [ "$(blkid -p -o value -s TYPE "$EXP" 2>/dev/null)" = exfat ]; then
+            logger -t secmet-first-boot "export illisible ($EXP) mais exFAT présent : pas de reprise de l'agrandissement"
+            clear_growing
+            exit 0
+        fi
         if [ "$RESUME" = no ]; then
             logger -t secmet-first-boot "export illisible ($EXP), pas d'agrandissement"
             exit 0
@@ -114,8 +122,9 @@ logger -t secmet-first-boot "agrandissement de la partition d'export ($EXP) : $(
 sfdisk -q --relocate gpt-bak-std "$DISK" 2>/dev/null || true
 START=$(sfdisk -l -o Device,Start "$DISK" 2>/dev/null | awk -v d="$EXP" '$1==d {print $2}')
 umount "$EXP" 2>/dev/null || true
+# sfdisk en échec : rien n'a été détruit, pas de reprise forcée.
 printf '%s\n' "start=$START, size=+" | sfdisk -q --force -N "$PARTNO" "$DISK" >/dev/null 2>&1 \
-    || { logger -t secmet-first-boot "sfdisk a échoué"; exit 0; }
+    || { logger -t secmet-first-boot "sfdisk a échoué"; clear_growing; exit 0; }
 partprobe "$DISK" 2>/dev/null; sleep 2
 mkfs.exfat -q -L SECMET-EXP "$EXP" >/dev/null 2>&1 || { logger -t secmet-first-boot "mkfs.exfat a échoué"; exit 0; }
 clear_growing

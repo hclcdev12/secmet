@@ -14,7 +14,7 @@
 //! d'effacement : l'interface l'appelle aux moments clés.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -646,6 +646,22 @@ fn is_plain_file_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
+/// Statut du lot lu comme `secmet-app-update` le lit : première ligne
+/// `  "status": "<x>"` (champ du lot, indenté de deux espaces), virgule
+/// finale tolérée. Même règle des deux côtés : un lot que le script compte
+/// comme ouvert est signalé par SecMet.
+fn script_status(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let rest = line.strip_prefix("  \"status\": \"")?;
+        let rest = rest.strip_suffix(',').unwrap_or(rest);
+        let value = rest.strip_suffix('"')?;
+        value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'_')
+            .then(|| value.to_string())
+    })
+}
+
 /// Les champs de `lot.json` qui servent à former des chemins (identifiant :
 /// dossier du lot, d'archive et d'export ; fichiers des certificats) ont la
 /// forme que SecMet leur donne : un `lot.json` modifié ne peut pas faire
@@ -843,17 +859,19 @@ impl Lot {
         let mut found: Vec<(PathBuf, String)> = entries
             .filter_map(|e| e.ok())
             .map(|e| e.path())
-            .filter(|dir| {
-                let file = dir.join(LOT_FILE);
-                file.is_file() || file.is_symlink()
-            })
             .filter_map(|dir| {
+                let file = dir.join(LOT_FILE);
+                // Jamais suivi ni lu s'il n'est pas un fichier ordinaire (lien,
+                // tube) : le script le compte comme ouvert, sous une version
+                // inconnue.
+                let meta = fs::symlink_metadata(&file).ok()?;
+                if !meta.file_type().is_file() {
+                    return Some((dir, format!("{LOT_FILE} n'est pas un fichier ordinaire")));
+                }
                 let error = Lot::load(&dir).err()?;
-                let status = fs::read_to_string(dir.join(LOT_FILE))
-                    .ok()
-                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                    .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(str::to_string));
-                match status.as_deref() {
+                let mut text = String::new();
+                let _ = File::open(&file).and_then(|f| f.take(1 << 20).read_to_string(&mut text));
+                match script_status(&text).as_deref() {
                     Some("closed" | "abandoned") => None,
                     _ => Some((dir, error)),
                 }
@@ -2065,17 +2083,42 @@ mod tests {
         let good = Lot::open(lots, "Jean", "", "secmet", LotScope::Machines).unwrap();
         for (name, text) in [
             ("L-20261208-BAD1", "{"),
-            ("L-20261208-BAD2", r#"{"status": "open", "id": 3}"#),
-            ("L-20261208-OLD1", r#"{"status": "closed", "id": 3}"#),
+            (
+                "L-20261208-BAD2",
+                "{\n  \"status\": \"open\",\n  \"id\": 3\n}",
+            ),
+            (
+                "L-20261208-OLD1",
+                "{\n  \"status\": \"closed\",\n  \"id\": 3\n}",
+            ),
+            // Compact : le script ne lit pas son statut, ouvert pour lui.
+            ("L-20261208-ONE1", r#"{"status": "closed", "id": 3}"#),
         ] {
             fs::create_dir(lots.join(name)).unwrap();
             fs::write(lots.join(name).join(LOT_FILE), text).unwrap();
         }
+        // Lien : signalé, jamais suivi (ici vers un tube, qui bloquerait).
+        let fifo = lots.join("tube");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        fs::create_dir(lots.join("L-20261208-LNK1")).unwrap();
+        std::os::unix::fs::symlink(&fifo, lots.join("L-20261208-LNK1").join(LOT_FILE)).unwrap();
         let found: Vec<String> = Lot::unreadable_open(lots)
             .into_iter()
             .map(|(dir, _)| dir.file_name().unwrap().to_str().unwrap().to_string())
             .collect();
-        assert_eq!(found, ["L-20261208-BAD1", "L-20261208-BAD2"]);
+        assert_eq!(
+            found,
+            [
+                "L-20261208-BAD1",
+                "L-20261208-BAD2",
+                "L-20261208-LNK1",
+                "L-20261208-ONE1"
+            ]
+        );
         assert_eq!(Lot::find_open(lots).unwrap().unwrap().id(), good.id());
     }
 

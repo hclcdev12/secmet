@@ -302,6 +302,10 @@ fn phase_label(phase: &str, method: &str) -> String {
     match phase {
         "canaries" => tr("Préparation des témoins"),
         "firmware" => certificate::method_label(method),
+        "failure-exit" => trf(
+            "Sortie du mode Failure ({method})",
+            &[("method", &certificate::method_label(method))],
+        ),
         "zero" => tr("Passe de zéros"),
         "verify" => tr("Vérification"),
         "signatures" => tr("Recherche de données résiduelles"),
