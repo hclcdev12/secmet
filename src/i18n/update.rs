@@ -142,6 +142,16 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Charge {id} ist offen: Schließen Sie sie vor der Installation des Updates ab (eine Charge wird nur von einer einzigen SecMet-Version bearbeitet).",
     ),
     (
+        "Lot {id} ouvert : cochez « Mode lot », relancez SecMet et clôturez-le avant d'installer la mise à jour (un lot n'est traité que par une seule version de SecMet).",
+        "Batch {id} is open: tick \"Batch mode\", restart SecMet and close it before installing the update (a batch is processed by a single version of SecMet).",
+        "Charge {id} ist offen: Aktivieren Sie „Chargenmodus“, starten Sie SecMet neu und schließen Sie die Charge vor der Installation des Updates ab (eine Charge wird nur von einer einzigen SecMet-Version bearbeitet).",
+    ),
+    (
+        "Lot {id} ouvert : clôturez-le avant de quitter le mode lot.",
+        "Batch {id} is open: close it before leaving batch mode.",
+        "Charge {id} ist offen: Schließen Sie sie ab, bevor Sie den Chargenmodus verlassen.",
+    ),
+    (
         "Clôturer le lot…",
         "Close the batch…",
         "Charge abschließen…",

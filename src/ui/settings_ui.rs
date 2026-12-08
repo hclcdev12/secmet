@@ -380,7 +380,7 @@ fn busy_now(operations_active: &Cell<bool>) -> Vec<BusyKind> {
 fn install_blocker_now(operations_active: &Cell<bool>) -> Option<Blocker> {
     busy::install_blocker(
         &busy_now(operations_active),
-        super::lot_ui::active_id().as_deref(),
+        super::lot_ui::open_lot_id().as_deref(),
         busy::installing(),
         busy::restart_pending(),
     )
@@ -405,9 +405,17 @@ fn blocker_text(blocker: &Blocker) -> Option<String> {
         Blocker::Busy(BusyKind::LotClose) => busy("clôture du lot en cours"),
         Blocker::Busy(BusyKind::Unlock) => busy("déverrouillage d'un disque en cours"),
         Blocker::Busy(BusyKind::Defrozen) => busy("sortie de l'état gelé d'un disque en cours"),
-        Blocker::OpenLot(id) => Some(trf(
+        Blocker::OpenLot(id) if super::lot_ui::is_active() => Some(trf(
             "Lot {id} ouvert : clôturez-le avant d'installer la mise à jour (un lot n'est \
              traité que par une seule version de SecMet).",
+            &[("id", id)],
+        )),
+        // Ouvert sur le disque mais pas à l'écran (mode lot décoché) : le
+        // bouton Clôturer n'a pas de lot à clôturer.
+        Blocker::OpenLot(id) => Some(trf(
+            "Lot {id} ouvert : cochez « Mode lot », relancez SecMet et clôturez-le avant \
+             d'installer la mise à jour (un lot n'est traité que par une seule version de \
+             SecMet).",
             &[("id", id)],
         )),
     }
@@ -752,6 +760,18 @@ pub(super) fn show_settings_dialog(parent: &ApplicationWindow, operations_active
     // ── Lots (poste installé ; sur la clé live les lots sont toujours actifs) ──
     let lots_check = CheckButton::with_label(&tr("Mode lot : regrouper les effacements en lots"));
     lots_check.set_active(current.lots_enabled);
+    // Lot ouvert : le mode lot reste coché jusqu'à sa clôture ; décoché, une
+    // mise à jour pourrait passer et le lot reprendrait sous une autre
+    // version (audit de logique du 2026-12-08, M9).
+    if current.lots_enabled {
+        if let Some(id) = super::lot_ui::open_lot_id() {
+            lots_check.set_sensitive(false);
+            lots_check.set_tooltip_text(Some(&trf(
+                "Lot {id} ouvert : clôturez-le avant de quitter le mode lot.",
+                &[("id", &id)],
+            )));
+        }
+    }
     if !crate::paths::dedicated_data_dir() {
         let lots_title = Label::new(None);
         lots_title.set_markup(&format!("<b>{}</b>", tr("Lots")));
@@ -860,7 +880,11 @@ pub(super) fn show_settings_dialog(parent: &ApplicationWindow, operations_active
                 .and_then(blocker_text);
             reason.set_text(text.as_deref().unwrap_or_default());
             reason.set_visible(text.is_some());
-            close_lot_btn.set_visible(installable && matches!(blocker, Some(Blocker::OpenLot(_))));
+            close_lot_btn.set_visible(
+                installable
+                    && matches!(blocker, Some(Blocker::OpenLot(_)))
+                    && super::lot_ui::is_active(),
+            );
             relaunch_btn.set_visible(busy::restart_pending());
             appimage_note.set_visible(appimage && available);
         })

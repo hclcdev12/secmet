@@ -230,6 +230,18 @@ pub(super) fn active_id() -> Option<String> {
     ACTIVE.with(|a| a.borrow().as_ref().map(|lot| lot.id().to_string()))
 }
 
+/// Lot ouvert, à l'écran ou seulement sur le disque (mode lot décoché
+/// depuis son ouverture) : une mise à jour ne doit pas s'installer tant
+/// qu'il n'est pas clôturé (D14 ; audit de logique du 2026-12-08, M9).
+pub(super) fn open_lot_id() -> Option<String> {
+    active_id().or_else(|| {
+        Lot::find_open(&paths::lots_dir())
+            .ok()
+            .flatten()
+            .map(|lot| lot.id().to_string())
+    })
+}
+
 fn set_active(lot: Option<Lot>) {
     lot::set_active_dir(lot.as_ref().map(|l| l.dir().to_path_buf()));
     ACTIVE.with(|a| *a.borrow_mut() = lot);
