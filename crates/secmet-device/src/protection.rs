@@ -633,7 +633,11 @@ mod tests {
     fn live_medium_disk_is_the_system_disk() {
         let f = Fixture::new();
         f.disk("sda", "8:0", "pci0000:00/ata1/host0/target0:0:0/0:0:0:0")
-            .disk("sdb", "8:16", "pci0000:00/usb1/1-1/host6/target6:0:0/6:0:0:0")
+            .disk(
+                "sdb",
+                "8:16",
+                "pci0000:00/usb1/1-1/host6/target6:0:0/6:0:0:0",
+            )
             .partition("sdb", "sdb2", "8:18")
             .partition("sdb", "sdb3", "8:19");
         prepare(
