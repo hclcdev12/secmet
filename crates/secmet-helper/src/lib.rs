@@ -25,6 +25,7 @@
 pub mod disk_target;
 pub mod error;
 pub mod hostinfo;
+pub mod hpa;
 pub mod identity;
 pub mod ipc;
 pub mod isolation;

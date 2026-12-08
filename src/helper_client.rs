@@ -658,6 +658,8 @@ pub const NOTE_NVME_OTHER_NAMESPACES: &str = "NvmeOtherNamespacesUntouched";
 pub const NOTE_HIDDEN_AREA: &str = "HiddenAreaRemains";
 /// Le disque a refusé la mesure de ses zones cachées.
 pub const NOTE_HIDDEN_AREA_UNCHECKED: &str = "HiddenAreaUnchecked";
+/// La zone cachée comprend un DCO (jamais retiré).
+pub const NOTE_HIDDEN_AREA_DCO: &str = "HiddenAreaDco";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct VerdictView {
@@ -777,6 +779,22 @@ pub fn unlock(
         } else {
             ipc::PasswordIdentifier::User
         },
+    })?)
+}
+
+/// Résultat de `RemoveHiddenArea` : nom sous lequel le disque est revenu,
+/// capacités avant et après (secteurs), HPA restant (verrouillé par le BIOS).
+#[derive(Debug, Clone, Deserialize)]
+pub struct HiddenAreaOutcome {
+    pub name: String,
+    pub sectors_before: u64,
+    pub sectors_after: u64,
+    pub hpa_remaining: u64,
+}
+
+pub fn remove_hidden_area(helper: &Helper, token: &str) -> Result<HiddenAreaOutcome, CallError> {
+    decode(helper.call(Command::RemoveHiddenArea {
+        token: token.to_string(),
     })?)
 }
 

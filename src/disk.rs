@@ -244,6 +244,24 @@ impl Disk {
         !(self.size_bytes > 0 && size > 0 && self.size_bytes != size)
     }
 
+    /// Une HPA seule (sans DCO) subsiste sur un disque SATA natif : SecMet
+    /// peut la faire retirer par le noyau (bouton « Retirer la zone
+    /// cachée »).
+    pub fn hpa_removable(&self) -> bool {
+        let notes = self
+            .verdict
+            .as_ref()
+            .and_then(|v| v.plan.as_ref())
+            .map(|p| p.notes.as_slice())
+            .unwrap_or_default();
+        let has = |code: &str| notes.iter().any(|n| n == code);
+        !self.is_usb
+            && !self.is_system
+            && !self.is_mounted
+            && has(helper_client::NOTE_HIDDEN_AREA)
+            && !has(helper_client::NOTE_HIDDEN_AREA_DCO)
+    }
+
     /// Le disque a refusé la mesure de ses zones cachées (HPA/DCO).
     pub fn hidden_area_unchecked(&self) -> bool {
         self.verdict

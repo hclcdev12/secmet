@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use crate::disk_target::DiskTarget;
 use crate::error::{HelperError, IsolationError, Result};
 use crate::hostinfo;
+use crate::hpa;
 use crate::identity::{self, Scan};
 use crate::ipc::{self, Command, Event, FrameError, Message, PolicyId, PreferencesWire, Request};
 use crate::isolation;
@@ -324,6 +325,7 @@ impl Server {
                 &self.config.paths.proc,
             ))?),
             Command::Unfreeze { token } => self.unfreeze(&token, now),
+            Command::RemoveHiddenArea { token } => self.remove_hidden_area(&token, now),
             Command::Unlock {
                 token,
                 password,
@@ -478,6 +480,61 @@ impl Server {
             "was_frozen": outcome.was_frozen,
             "suspended": outcome.suspended,
             "still_frozen": outcome.still_frozen,
+        }))
+    }
+
+    /// Retire la HPA du disque de la session (module [`hpa`]) : mêmes
+    /// contrôles qu'avant un effacement (identité, protections, détenteurs),
+    /// puis le noyau retire la zone en redécouvrant le disque. Une zone
+    /// d'usine (DCO) n'est jamais touchée.
+    fn remove_hidden_area(&self, token: &str, now: Instant) -> Result<Value> {
+        let id = self.sessions.resolve_fresh(token, now)?;
+        let expected = self.session_identity(id)?;
+        self.ensure_no_job(id)?;
+        let paths = &self.config.paths;
+        let address = hpa::libata_address(paths, &expected.name).ok_or_else(|| {
+            HelperError::Refused(
+                "disque hors d'un port SATA natif (pont USB, SAS, NVMe) : la zone cachée ne \
+                 peut pas y être retirée"
+                    .into(),
+            )
+        })?;
+        let isolated = isolation::open_for_erase(paths, &expected, false)?;
+        let hidden =
+            isolated.scan.caps.ata.map(|a| a.hidden).ok_or_else(|| {
+                HelperError::Refused("état ATA inconnu (inspection échouée)".into())
+            })?;
+        if hidden.dco_sectors() > 0 {
+            return Err(HelperError::Refused(
+                "zone d'usine (DCO) présente : SecMet ne la retire pas, le disque ne peut pas \
+                 être certifié"
+                    .into(),
+            ));
+        }
+        if hidden.hpa_sectors() == 0 {
+            return Err(HelperError::Refused(
+                "aucune zone cachée (HPA) sur ce disque".into(),
+            ));
+        }
+        let before = hidden.visible_sectors;
+        // Aucun descripteur ne doit rester ouvert pendant le retrait du disque.
+        drop(isolated);
+        let back =
+            hpa::reprobe_without_hpa(paths, &expected.name, &address, Duration::from_secs(20))?;
+        let (_, scan) = identity::scan(paths, &back, OpenMode::ReadOnly)?;
+        if !expected.serial.is_empty() && scan.identity.serial != expected.serial {
+            return Err(HelperError::Refused(format!(
+                "un autre disque est revenu au port {} ({}) : refaire l'inventaire",
+                address.hctl(),
+                back
+            )));
+        }
+        let after = scan.caps.ata.map(|a| a.hidden).unwrap_or_default();
+        Ok(json!({
+            "name": back,
+            "sectors_before": before,
+            "sectors_after": after.visible_sectors,
+            "hpa_remaining": after.hpa_sectors(),
         }))
     }
 

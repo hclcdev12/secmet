@@ -166,10 +166,49 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "den Datenträger nativ per SATA statt über eine USB-Bridge anschließen",
     ),
     (
-        "démarrer le poste sur la clé SecMet, qui retire la zone cachée (HPA), puis relancer",
-        "boot the computer from the SecMet key, which removes the hidden area (HPA), then run again",
-        "den Rechner vom SecMet-Stick starten, der den verborgenen Bereich (HPA) entfernt, dann erneut starten",
+        "retirer la zone cachée (HPA) avec le bouton « Retirer la zone cachée » du disque, ou démarrer le poste sur la clé SecMet, puis relancer",
+        "remove the hidden area (HPA) with the disk's « Remove hidden area » button, or boot the computer from the SecMet key, then run again",
+        "den verborgenen Bereich (HPA) mit der Schaltfläche « Verborgenen Bereich entfernen » des Datenträgers entfernen oder den Rechner vom SecMet-Stick starten, dann erneut starten",
     ),
+    ("Retirer la zone cachée", "Remove hidden area", "Verborgenen Bereich entfernen"),
+    (
+        "Faire retirer par le système la zone cachée (HPA) de ce disque jusqu'à son prochain arrêt, pour effacer et certifier toute sa capacité.",
+        "Have the system remove this disk's hidden area (HPA) until it is next powered off, so that its whole capacity can be erased and certified.",
+        "Den verborgenen Bereich (HPA) dieses Datenträgers bis zum nächsten Ausschalten vom System entfernen lassen, damit die gesamte Kapazität gelöscht und zertifiziert werden kann.",
+    ),
+    (
+        "Terminez ou attendez la fin des effacements avant de retirer une zone cachée.",
+        "Finish or wait for the erasures to end before removing a hidden area.",
+        "Beenden Sie die Löschvorgänge oder warten Sie deren Ende ab, bevor Sie einen verborgenen Bereich entfernen.",
+    ),
+    (
+        "Retirer la zone cachée de {disk} ?",
+        "Remove the hidden area of {disk}?",
+        "Verborgenen Bereich von {disk} entfernen?",
+    ),
+    (
+        "Le constructeur a masqué la fin de ce disque (zone cachée HPA, souvent une partition de récupération) : sans la retirer, SecMet ne peut ni l'effacer ni certifier le disque.\n\nLe système la retire jusqu'au prochain arrêt du disque : rien n'est écrit sur le disque, il est déconnecté puis reconnecté quelques secondes, puis la liste est rafraîchie. Le disque pourra alors être effacé en entier, zone cachée comprise.\n\nContinuer ?",
+        "The manufacturer hid the end of this disk (HPA hidden area, often a recovery partition): unless it is removed, SecMet can neither erase it nor certify the disk.\n\nThe system removes it until the disk is next powered off: nothing is written to the disk, it is disconnected and reconnected for a few seconds, then the list is refreshed. The disk can then be erased in full, hidden area included.\n\nContinue?",
+        "Der Hersteller hat das Ende dieses Datenträgers verborgen (HPA, oft eine Wiederherstellungspartition): Ohne ihn zu entfernen, kann SecMet ihn weder löschen noch den Datenträger zertifizieren.\n\nDas System entfernt ihn bis zum nächsten Ausschalten des Datenträgers: Es wird nichts auf den Datenträger geschrieben, er wird für einige Sekunden getrennt und wieder verbunden, dann wird die Liste aktualisiert. Danach kann der Datenträger vollständig gelöscht werden, einschließlich des verborgenen Bereichs.\n\nFortfahren?",
+    ),
+    (
+        "Retrait de la zone cachée de {disk}…",
+        "Removing the hidden area of {disk}…",
+        "Verborgener Bereich von {disk} wird entfernt…",
+    ),
+    ("Zone cachée toujours présente", "Hidden area still present", "Verborgener Bereich noch vorhanden"),
+    (
+        "La zone cachée de {disk} n'a pas pu être retirée : le BIOS du poste la verrouille. Branchez le disque sur un autre poste (ou démarrez celui-ci sur la clé SecMet) ; sinon le disque ne peut pas être certifié.",
+        "The hidden area of {disk} could not be removed: the computer's BIOS locks it. Connect the disk to another computer (or boot this one from the SecMet key); otherwise the disk cannot be certified.",
+        "Der verborgene Bereich von {disk} konnte nicht entfernt werden: Das BIOS des Rechners sperrt ihn. Schließen Sie den Datenträger an einen anderen Rechner an (oder starten Sie diesen vom SecMet-Stick); andernfalls kann der Datenträger nicht zertifiziert werden.",
+    ),
+    ("Zone cachée retirée", "Hidden area removed", "Verborgener Bereich entfernt"),
+    (
+        "Zone cachée retirée jusqu'au prochain arrêt du disque : {disk} est vu en entier ({after} secteurs au lieu de {before}). La liste est rafraîchie ; lancez l'effacement sans éteindre ni débrancher le disque.",
+        "Hidden area removed until the disk is next powered off: {disk} is now seen in full ({after} sectors instead of {before}). The list is refreshed; start the erasure without powering off or unplugging the disk.",
+        "Verborgener Bereich bis zum nächsten Ausschalten des Datenträgers entfernt: {disk} wird vollständig erkannt ({after} Sektoren statt {before}). Die Liste wird aktualisiert; starten Sie das Löschen, ohne den Datenträger auszuschalten oder zu trennen.",
+    ),
+    ("Zone cachée", "Hidden area", "Verborgener Bereich"),
     (
         "Le disque {disk} a changé depuis l'affichage de la liste (numéro de série affiché : {shown}, trouvé : {found}). Rien n'a été effacé. Rafraîchissez la liste, vérifiez le disque puis relancez.",
         "Disk {disk} has changed since the list was shown (serial number shown: {shown}, found: {found}). Nothing was erased. Refresh the list, check the disk, then start again.",

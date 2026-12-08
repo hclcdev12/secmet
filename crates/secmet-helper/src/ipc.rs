@@ -159,6 +159,14 @@ pub enum Command {
         #[serde(default)]
         identifier: PasswordIdentifier,
     },
+    /// Retire la zone cachée (HPA) du disque de la session jusqu'à son
+    /// prochain cycle d'alimentation (module [`crate::hpa`]). Le disque
+    /// revient avec un nouveau numéro de périphérique : le jeton ne vaut
+    /// plus, l'application refait l'inventaire.
+    RemoveHiddenArea {
+        /// Jeton de session.
+        token: String,
+    },
     /// Analyse TestDisk (`analyze,search`) du disque de la session ; les
     /// lignes de sortie arrivent en événements `log` avant la réponse.
     VerifyTestdisk {

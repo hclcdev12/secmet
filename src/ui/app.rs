@@ -377,6 +377,7 @@ pub(super) fn build_ui(app: &Application) {
         pdf_button: pdf_button.clone(),
         retry_failed_button: retry_failed_button.clone(),
         operations_active: operations_active.clone(),
+        refresh_button: refresh_button.clone(),
     };
 
     let run_refresh = {

@@ -11,6 +11,7 @@ mod dialogs;
 mod disk_list;
 mod enrichment;
 mod erase;
+mod hidden_area_ui;
 mod integrity_ui;
 mod lot_ui;
 mod pdf_ui;

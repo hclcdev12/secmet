@@ -21,6 +21,7 @@ pub(super) struct DiskWidget {
     /// « Marquer à détruire » : visible seulement pour un disque que
     /// l'effacement ne peut pas atteindre (verrou ATA, lecture seule).
     pub(super) condemn_button: Button,
+    pub(super) hpa_button: Button,
     pub(super) container: GtkBox,
     /// Miroir de `disk.is_locked` pour le clic « i » (mis à jour à l'enrichissement).
     pub(super) is_ata_locked: Rc<Cell<bool>>,
@@ -40,6 +41,8 @@ pub(super) struct CondemnContext {
     pub(super) pdf_button: Button,
     pub(super) retry_failed_button: Button,
     pub(super) operations_active: Rc<Cell<bool>>,
+    /// « Rafraîchir » : inventaire refait après le retrait d'une zone cachée.
+    pub(super) refresh_button: Button,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

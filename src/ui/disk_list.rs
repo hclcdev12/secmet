@@ -75,6 +75,17 @@ pub(super) fn create_disk_widget(disk: &Disk) -> DiskWidget {
     condemn_button.set_visible(condemn_offer(disk).is_some());
     row1.append(&condemn_button);
 
+    // « Retirer la zone cachée » : HPA seule sur un port SATA natif. Caché
+    // sinon.
+    let hpa_button = Button::with_label(&tr("Retirer la zone cachée"));
+    hpa_button.set_tooltip_text(Some(&tr(
+        "Faire retirer par le système la zone cachée (HPA) de ce disque jusqu'à son prochain \
+         arrêt, pour effacer et certifier toute sa capacité.",
+    )));
+    hpa_button.set_valign(gtk4::Align::Center);
+    hpa_button.set_visible(disk.hpa_removable());
+    row1.append(&hpa_button);
+
     // Badge statut — toujours visible
     let status_badge = Button::with_label(&if can_shred {
         tr("INACTIF")
@@ -164,6 +175,7 @@ pub(super) fn create_disk_widget(disk: &Disk) -> DiskWidget {
         info_button,
         stop_button,
         condemn_button,
+        hpa_button,
         container: main_container,
         stop_handler: Rc::new(RefCell::new(None)),
         is_ata_locked: Rc::new(Cell::new(disk.is_locked == Some(true))),
@@ -205,18 +217,27 @@ pub(super) fn condemn_offer(disk: &Disk) -> Option<(&'static str, String)> {
     None
 }
 
-/// Montre ou cache « Marquer à détruire » selon l'état courant du disque.
+/// Montre ou cache « Marquer à détruire » et « Retirer la zone cachée »
+/// selon l'état courant du disque.
 pub(super) fn refresh_condemn_button(widget: &DiskWidget) {
     widget
         .condemn_button
         .set_visible(condemn_offer(&widget.disk).is_some());
+    widget.hpa_button.set_visible(widget.disk.hpa_removable());
 }
 
 fn attach_condemn_button(ctx: &CondemnContext, disk_widget: &DiskWidget) {
-    let ctx = ctx.clone();
     let disk_name = disk_widget.disk.name.clone();
-    disk_widget.condemn_button.connect_clicked(move |_| {
-        super::erase::condemn_from_list(&ctx, &disk_name);
+    {
+        let ctx = ctx.clone();
+        let disk_name = disk_name.clone();
+        disk_widget.condemn_button.connect_clicked(move |_| {
+            super::erase::condemn_from_list(&ctx, &disk_name);
+        });
+    }
+    let ctx = ctx.clone();
+    disk_widget.hpa_button.connect_clicked(move |_| {
+        super::hidden_area_ui::remove_from_list(&ctx, &disk_name);
     });
 }
 
