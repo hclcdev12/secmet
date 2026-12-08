@@ -113,13 +113,24 @@ pub fn fill_password_block(block: &mut [u8; 512], control: u16, password: &Passw
 /// Délai minimal pour SECURITY ERASE UNIT, quelle que soit l'estimation.
 const MIN_TIMEOUT_MINUTES: u32 = 60;
 
-/// Délai de SECURITY ERASE UNIT : deux fois l'estimation du disque, une
-/// heure au moins, en millisecondes.
-pub fn erase_timeout_ms(estimate_minutes: Option<u32>) -> u32 {
-    estimate_minutes
-        .map_or(MIN_TIMEOUT_MINUTES, |m| m.saturating_mul(2))
-        .max(MIN_TIMEOUT_MINUTES)
-        .saturating_mul(60_000)
+/// Débit plancher supposé sans estimation du disque, en octets par seconde :
+/// celui d'un disque dur lent en fin de plateau, divisé par deux.
+const FLOOR_BYTES_PER_SECOND: u64 = 25_000_000;
+
+/// Délai de SECURITY ERASE UNIT, en millisecondes : deux fois l'estimation
+/// du disque, une heure au moins. Sans estimation (mots 89/90 à 0), la
+/// capacité au débit plancher : une heure seulement coupait au milieu de
+/// l'effacement un gros disque dur qui n'annonce rien (audit de logique du
+/// 2026-12-08, L3).
+pub fn erase_timeout_ms(estimate_minutes: Option<u32>, capacity_bytes: u64) -> u32 {
+    let minutes = match estimate_minutes {
+        Some(m) => m.saturating_mul(2),
+        None => {
+            let seconds = capacity_bytes / FLOOR_BYTES_PER_SECOND;
+            u32::try_from(seconds.div_ceil(60)).unwrap_or(u32::MAX)
+        }
+    };
+    minutes.max(MIN_TIMEOUT_MINUTES).saturating_mul(60_000)
 }
 
 #[cfg(test)]
@@ -160,8 +171,15 @@ mod tests {
 
     #[test]
     fn timeout_is_twice_the_estimate_and_at_least_an_hour() {
-        assert_eq!(erase_timeout_ms(None), 60 * 60_000);
-        assert_eq!(erase_timeout_ms(Some(10)), 60 * 60_000);
-        assert_eq!(erase_timeout_ms(Some(300)), 600 * 60_000);
+        const TB: u64 = 1_000_000_000_000;
+        assert_eq!(erase_timeout_ms(None, 0), 60 * 60_000);
+        assert_eq!(erase_timeout_ms(Some(10), 4 * TB), 60 * 60_000);
+        assert_eq!(erase_timeout_ms(Some(300), 0), 600 * 60_000);
+        // Sans estimation : capacité au débit plancher (25 Mo/s).
+        assert_eq!(erase_timeout_ms(None, 50_000_000_000), 60 * 60_000);
+        assert_eq!(erase_timeout_ms(None, 4 * TB), 2667 * 60_000);
+        // Plafond des millisecondes d'un u32, sans débordement.
+        assert_eq!(erase_timeout_ms(None, u64::MAX), u32::MAX);
+        assert_eq!(erase_timeout_ms(Some(u32::MAX), 0), u32::MAX);
     }
 }

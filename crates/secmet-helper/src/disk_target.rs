@@ -252,7 +252,7 @@ impl DiskTarget {
         } else {
             self.security_erase_minutes
         };
-        let timeout_ms = security::erase_timeout_ms(estimate);
+        let timeout_ms = security::erase_timeout_ms(estimate, self.device.size_bytes());
         let (erase, after, device) = Self::blocking(observer, estimate, || {
             let erase = device.security_erase_unit(&password, enhanced, timeout_ms);
             let after = device.identify();
