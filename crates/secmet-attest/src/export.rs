@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
 
 use crate::lang::Lang;
 use crate::model::Attestation;
@@ -175,10 +174,13 @@ pub fn verify_json(
     text: &str,
     trusted_keys: &[String],
 ) -> Result<Vec<(SignedAttestation, Verified)>> {
-    let value: Value = serde_json::from_str(text)?;
-    let entries: Vec<SignedAttestation> = match value {
-        Value::Array(_) => serde_json::from_value(value)?,
-        other => vec![serde_json::from_value(other)?],
+    // Lu directement dans les structures : une clé en double (deux
+    // « outcome », le dernier gagnant dans un `Value`) est refusée, comme au
+    // regroupement (audit de sécurité du 2026-12-07, L3).
+    let entries: Vec<SignedAttestation> = if text.trim_start().starts_with('[') {
+        serde_json::from_str(text)?
+    } else {
+        vec![serde_json::from_str(text)?]
     };
     entries
         .into_iter()
@@ -192,6 +194,22 @@ mod tests {
     use super::*;
     use crate::model::tests::sample;
     use crate::qr;
+
+    /// Clé en double : refusée, même si la dernière valeur est la signée.
+    #[test]
+    fn duplicate_json_keys_are_refused() {
+        let identity = SigningIdentity::from_seed(&[9u8; 32]);
+        let signed = identity.sign(&sample()).unwrap();
+        let text = serde_json::to_string(&signed).unwrap();
+        assert_eq!(verify_json(&text, &[]).unwrap().len(), 1);
+        let list = serde_json::to_string(&vec![&signed, &signed]).unwrap();
+        assert_eq!(verify_json(&list, &[]).unwrap().len(), 2);
+        let doubled = text.replacen("\"alg\":", "\"alg\":\"x\",\"alg\":", 1);
+        assert!(verify_json(&doubled, &[]).is_err());
+        let doubled = text.replacen("\"outcome\":", "\"outcome\":\"failed\",\"outcome\":", 1);
+        assert_ne!(doubled, text);
+        assert!(verify_json(&doubled, &[]).is_err());
+    }
 
     #[test]
     fn export_writes_pdf_and_signed_json_that_verify_and_detect_tampering() {
