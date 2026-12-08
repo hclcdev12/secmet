@@ -69,6 +69,33 @@ open_lots() {
 }
 lots=$(open_lots)
 
+# Version qui ne démarre pas (audit de logique du 2026-12-08, M11) : une
+# version déployée depuis app/ est « essayée » ; SecMet, une fois sa fenêtre
+# ouverte, dépose app/<version>/started. Après MAX_TRIES déploiements sans
+# ce marqueur, la version est écartée et la précédente (ou celle de
+# l'image) reprend. Compteur dans app-state/ (dossier de root à la racine
+# de la partition de données), avec la date du paquet : réinstaller la
+# version depuis SecMet la redonne à essayer.
+MAX_TRIES=3
+# tries <version> <date du paquet> : déploiements déjà essayés.
+tries() {
+    (
+        secmet_enter_root_dir "$DATA" app-state || exit 1
+        set -- "$(head -c 64 "./$1.tries" 2>/dev/null)" "$2"
+        case "$1" in
+            *" $2") echo "${1%% *}" | tr -cd 0-9 | sed 's/^$/0/' ;;
+            *) echo 0 ;;
+        esac
+    ) 2>/dev/null || echo 0
+}
+# record_try <version> <date du paquet> <nombre>
+record_try() {
+    (
+        secmet_enter_root_dir "$DATA" app-state &&
+            printf '%s %s\n' "$3" "$2" > "./$1.tries.tmp" && mv -f "./$1.tries.tmp" "./$1.tries"
+    ) 2>/dev/null || logger -t secmet-app-update "compteur d'essais de $1 non enregistré (app-state)"
+}
+
 # Arguments --trust de secmet-release, un par clé de version.
 set --
 for k in $TRUST_KEYS; do
@@ -110,6 +137,15 @@ for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
     blocker=$(printf '%s\n' "$lots" | awk -v v="$version" 'NF == 2 && $2 != v { print; exit }')
     if [ -n "$blocker" ]; then
         logger -t secmet-app-update "version $version reportée : lot ${blocker%% *} ouvert sous secmet ${blocker#* } ; déploiement au démarrage qui suivra sa clôture"
+        continue
+    fi
+    # Déjà déployée MAX_TRIES fois sans que SecMet démarre : repli.
+    stamp=$(stat -c %Y -- "$deb" 2>/dev/null || echo 0)
+    started=no
+    [ -f "$STORE/$version/started" ] && started=yes
+    n=$(tries "$version" "$stamp")
+    if [ "$started" = no ] && [ "$n" -ge "$MAX_TRIES" ]; then
+        logger -t secmet-app-update "version $version : déployée $n fois sans que SecMet démarre, écartée ; repli sur la précédente (la réinstaller depuis SecMet la redonne à essayer)"
         continue
     fi
     # Copie des fichiers ordinaires du dossier (paquet, SHA256SUMS et sa
@@ -171,6 +207,7 @@ for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
             cp "$RUN/secmet-app-update.log" "$LOG.tmp" && mv -f "$LOG.tmp" "$LOG"
     ) 2>/dev/null || logger -t secmet-app-update "détail non copié dans logs/system (dossier absent ou pas à root)"
     if [ -f "$RUN/secmet-app-update.version" ]; then
+        [ "$started" = yes ] || record_try "$version" "$stamp" $((n + 1))
         logger -t secmet-app-update "SecMet $version déployée depuis la partition de données ($(( ($(date +%s%N) - t0) / 1000000 )) ms ; détail : logs/system/$LOG)"
         exit 0
     fi

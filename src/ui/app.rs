@@ -793,6 +793,9 @@ pub(super) fn build_ui(app: &Application) {
         window.maximize();
     }
     window.present();
+    // Fenêtre ouverte depuis 10 s : cette version démarre (clé, version du
+    // magasin app/ ; Annexe N §N.6).
+    gtk4::glib::timeout_add_seconds_local_once(10, crate::update_install::mark_started);
     // Clé de signature perdue (ou absente sur la clé USB) : décision de
     // l'opérateur, jamais de recréation silencieuse.
     super::signing_key_ui::check_at_startup(&window);

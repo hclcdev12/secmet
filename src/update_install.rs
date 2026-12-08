@@ -394,6 +394,31 @@ pub fn download_and_verify(latest: &LatestRelease, kind: PackageKind) -> Result<
     Ok(path)
 }
 
+/// Marqueur de démarrage réussi de la version en cours, sur la clé :
+/// `app/<version>/started` (fichier vide), si cette version vient du
+/// magasin. Sans lui, `secmet-app-update` écarte une version déployée
+/// trois fois (audit de logique du 2026-12-08, M11).
+pub const STARTED_MARKER: &str = "started";
+
+/// Dépose [`STARTED_MARKER`] pour la version en cours (clé seulement ;
+/// silencieux : rien à faire hors de la clé ou si la version vient de
+/// l'image).
+pub fn mark_started() {
+    if let Some(store) = crate::paths::app_store_dir() {
+        mark_started_in(&store, crate::update::INSTALLED_VERSION);
+    }
+}
+
+fn mark_started_in(store: &Path, version: &str) {
+    let dir = store.join(version);
+    let marker = dir.join(STARTED_MARKER);
+    if dir.is_dir() && !marker.exists() {
+        if let Err(e) = fs::write(&marker, b"") {
+            eprintln!("{} : {e}", marker.display());
+        }
+    }
+}
+
 /// Copie le paquet et ses preuves dans `<app>/<version>/`, puis ne garde
 /// que les deux versions les plus récentes (la précédente sert de repli).
 fn store_for_key(
@@ -421,16 +446,51 @@ fn store_for_key(
     fs::copy(package, dir.join(name)).map_err(|e| format!("{} : {e}", dir.display()))?;
     fs::write(dir.join(release::SUMS_FILE), sums_text).map_err(|e| e.to_string())?;
     fs::write(dir.join(release::SUMS_SIGNATURE_FILE), sig_text).map_err(|e| e.to_string())?;
-    if let Some(signed) = crate::update::load_state().latest {
-        if signed.payload.version == version {
-            let text = serde_json::to_string_pretty(&signed).map_err(|e| e.to_string())?;
-            fs::write(dir.join(release::LATEST_FILE), text).map_err(|e| e.to_string())?;
+    // latest.json signé de cette version : secmet-app-update le revérifie au
+    // démarrage ; sans lui, la version y était écartée sans rien dire
+    // (audit de logique du 2026-12-08, L7).
+    let signed = crate::update::load_state()
+        .latest
+        .filter(|signed| signed.payload.version == version)
+        .ok_or_else(|| {
+            format!(
+                "latest.json signé de la version {version} absent : relancez « Vérifier \
+                 maintenant », puis l'installation"
+            )
+        })?;
+    let text = serde_json::to_string_pretty(&signed).map_err(|e| e.to_string())?;
+    fs::write(dir.join(release::LATEST_FILE), text).map_err(|e| e.to_string())?;
+    prune_store(store, crate::update::INSTALLED_VERSION);
+    Ok(())
+}
+
+/// Ne garde que les deux versions complètes les plus récentes du magasin
+/// (la précédente sert de repli), et jamais `running`, la version en cours
+/// (audit de logique du 2026-12-08, L7). Un dossier sans paquet (copie
+/// interrompue) ne compte pas parmi les deux et n'est pas touché.
+fn prune_store(store: &Path, running: &str) {
+    let complete: Vec<String> = list_versions(store)
+        .into_iter()
+        .filter(|v| has_package(&store.join(v), v))
+        .collect();
+    for old in versions_to_prune(&complete, 2) {
+        if old != running {
+            let _ = fs::remove_dir_all(store.join(old));
         }
     }
-    for old in versions_to_prune(&list_versions(store), 2) {
-        let _ = fs::remove_dir_all(store.join(old));
-    }
-    Ok(())
+}
+
+/// Le dossier contient-il le paquet de la version (`secmet_<v>.*.deb`) ?
+fn has_package(dir: &Path, version: &str) -> bool {
+    let prefix = format!("secmet_{version}.");
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.filter_map(|e| e.ok()).any(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with("_amd64.deb"))
+                && e.path().is_file()
+        })
+    })
 }
 
 /// Sous-dossiers de `store` qui sont des versions `X.Y.Z`.
@@ -499,6 +559,38 @@ pub fn install(path: &std::path::Path) -> Result<String, String> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pruning_keeps_two_complete_versions_and_the_running_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path();
+        for v in ["0.6.5", "0.6.6", "0.6.7", "0.6.8"] {
+            let dir = store.join(v);
+            fs::create_dir(&dir).unwrap();
+            if v != "0.6.8" {
+                fs::write(dir.join(format!("secmet_{v}.ubuntu24.04_amd64.deb")), b"x").unwrap();
+            }
+        }
+        prune_store(store, "0.6.5");
+        let mut left = list_versions(store);
+        left.sort();
+        // 0.6.8 incomplète : ni comptée ni supprimée ; 0.6.5 en cours.
+        assert_eq!(left, ["0.6.5", "0.6.6", "0.6.7", "0.6.8"]);
+        prune_store(store, "0.6.7");
+        let mut left = list_versions(store);
+        left.sort();
+        assert_eq!(left, ["0.6.6", "0.6.7", "0.6.8"]);
+    }
+
+    #[test]
+    fn the_started_marker_is_left_only_for_a_stored_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        mark_started_in(tmp.path(), "0.6.8");
+        assert!(!tmp.path().join("0.6.8").exists());
+        fs::create_dir(tmp.path().join("0.6.8")).unwrap();
+        mark_started_in(tmp.path(), "0.6.8");
+        assert!(tmp.path().join("0.6.8").join(STARTED_MARKER).is_file());
+    }
 
     /// Noms d'une release de transition (0.4.1 : `fc42` et `fc44`).
     const PUBLISHED: [&str; 6] = [
