@@ -7,6 +7,10 @@
 # est sur la clé perdue.
 [Unit]
 Description=SecMet : veilleur de la cle (rebranchement apres veille)
+# Partitions de la clé démarrée contrôlées d'abord ; si un montage d'une
+# autre clé n'a pas pu être retiré, ce service ne démarre pas (L8).
+Requires=secmet-key-mounts.service
+After=secmet-key-mounts.service
 After=local-fs.target secmet-app-update.service
 ConditionPathIsDirectory=/run/live
 

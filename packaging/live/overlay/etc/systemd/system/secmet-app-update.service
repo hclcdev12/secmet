@@ -2,6 +2,10 @@
 # partition de données (voir /usr/local/bin/secmet-app-update).
 [Unit]
 Description=SecMet : mise a jour de l'application depuis la partition de donnees
+# Partitions de la clé démarrée contrôlées d'abord ; si un montage d'une
+# autre clé n'a pas pu être retiré, ce service ne démarre pas (L8).
+Requires=secmet-key-mounts.service
+After=secmet-key-mounts.service
 After=media-secmet\x2ddata.mount
 Requires=media-secmet\x2ddata.mount
 Before=lightdm.service

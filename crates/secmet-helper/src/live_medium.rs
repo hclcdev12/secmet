@@ -43,6 +43,11 @@ pub const MEDIUM: &str = "/run/live/medium";
 pub const SYSTEM_PARTUUID: &str = "/run/secmet/system.partuuid";
 /// PARTUUID de la partition de données, relevé au démarrage.
 pub const DATA_PARTUUID: &str = "/run/secmet/data.partuuid";
+/// Identité matérielle (USB : `idVendor:idProduct:serial`) du disque de
+/// la clé démarrée, relevée au démarrage du veilleur. Toutes les clés écrites
+/// depuis une même image portent les mêmes GUID de partition (audit de
+/// sécurité du 2026-12-07, M3) : elle départage deux clés SecMet branchées.
+pub const BOOT_DISK_ID: &str = "/run/secmet/boot-disk.id";
 /// Période du veilleur.
 const PERIOD: Duration = Duration::from_secs(1);
 /// Point de montage des données de la clé.
@@ -157,12 +162,16 @@ pub fn gpt_partition_number(
     })
 }
 
-/// Partition de PARTUUID `id`, cherchée en lisant la table GPT de chaque
+/// Partitions de PARTUUID `id`, cherchées en lisant la table GPT de chaque
 /// disque (`/dev/<disque>`, nœuds du noyau) : rien ne dépend de udev, qui
-/// au réveil lance des programmes restés sur la clé perdue.
-pub fn find_partition(paths: &SysfsPaths, id: &str) -> Option<PathBuf> {
+/// au réveil lance des programmes restés sur la clé perdue. Plusieurs
+/// résultats : plusieurs clés SecMet écrites depuis la même image.
+pub fn find_partitions(paths: &SysfsPaths, id: &str) -> Vec<PathBuf> {
     use std::io::{Read, Seek, SeekFrom};
-    let disks = fs::read_dir(paths.sys.join("block")).ok()?;
+    let mut found = Vec::new();
+    let Ok(disks) = fs::read_dir(paths.sys.join("block")) else {
+        return found;
+    };
     for disk in disks.flatten() {
         let name = disk.file_name().to_string_lossy().into_owned();
         if name.starts_with("loop") || name.starts_with("zram") || name.starts_with("ram") {
@@ -185,15 +194,111 @@ pub fn find_partition(paths: &SysfsPaths, id: &str) -> Option<PathBuf> {
         let Some(number) = gpt_partition_number(read, id) else {
             continue;
         };
-        let parts = fs::read_dir(disk.path()).ok()?;
+        let Ok(parts) = fs::read_dir(disk.path()) else {
+            continue;
+        };
         for part in parts.flatten() {
             let partition = fs::read_to_string(part.path().join("partition")).ok();
             if partition.as_deref().map(str::trim) == Some(&number.to_string()) {
-                return Some(paths.dev.join(part.file_name()));
+                found.push(paths.dev.join(part.file_name()));
             }
         }
     }
-    None
+    found.sort();
+    found
+}
+
+/// Identité matérielle du disque `disk` (`sdb`) : `idVendor:idProduct:serial`
+/// du périphérique USB qui le porte, si ce périphérique a un numéro de
+/// série. Jamais celle d'un concentrateur ou du contrôleur : la remontée
+/// s'arrête au premier ancêtre qui a un `idVendor`.
+pub fn disk_hardware_id(sys_root: &Path, disk: &str) -> Option<String> {
+    let real = fs::canonicalize(sys_root.join("block").join(disk)).ok()?;
+    let usb = real.ancestors().find(|a| a.join("idVendor").is_file())?;
+    let field = |name: &str| {
+        fs::read_to_string(usb.join(name))
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+    };
+    Some(format!(
+        "{}:{}:{}",
+        field("idVendor")?,
+        field("idProduct")?,
+        field("serial")?
+    ))
+}
+
+/// Choix parmi les partitions de même PARTUUID : seulement celles de la clé
+/// démarrée quand son identité matérielle est connue ; sans elle, une seule
+/// partition est acceptée. Plusieurs restantes : refus, plutôt que de
+/// rebrancher le système ou les données sur une autre clé SecMet.
+pub fn choose_partition(
+    paths: &SysfsPaths,
+    candidates: Vec<PathBuf>,
+    boot_id: Option<&str>,
+) -> std::result::Result<PathBuf, String> {
+    let kept: Vec<PathBuf> = match boot_id {
+        Some(want) => candidates
+            .into_iter()
+            .filter(|c| {
+                disk_of(paths, c)
+                    .and_then(|d| disk_hardware_id(&paths.sys, &d))
+                    .as_deref()
+                    == Some(want)
+            })
+            .collect(),
+        None => candidates,
+    };
+    match kept.len() {
+        0 => Err("non revenue".to_string()),
+        1 => kept
+            .into_iter()
+            .next()
+            .ok_or_else(|| "non revenue".to_string()),
+        n => Err(format!(
+            "portée par {n} clés SecMet branchées, impossible de reconnaître la clé démarrée : \
+             rebranchement refusé (débrancher l'autre clé)"
+        )),
+    }
+}
+
+fn read_boot_id() -> Option<String> {
+    fs::read_to_string(BOOT_DISK_ID)
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+/// Relève l'identité matérielle du disque de la clé démarrée (média live
+/// présent), une seule fois : un veilleur relancé après la perte de la clé
+/// garde la valeur du démarrage.
+fn record_boot_id(paths: &SysfsPaths) {
+    if fs::metadata(BOOT_DISK_ID).is_ok() {
+        return;
+    }
+    let Some(mounts) = fs::read_to_string(paths.proc.join("self/mountinfo"))
+        .ok()
+        .and_then(|text| parse_mountinfo(&text).ok())
+    else {
+        return;
+    };
+    let Some(entry) = medium_entry(&mounts) else {
+        return;
+    };
+    if !device_exists(&paths.sys, entry.dev) {
+        return;
+    }
+    let id =
+        disk_of(paths, Path::new(&entry.source)).and_then(|d| disk_hardware_id(&paths.sys, &d));
+    match id {
+        Some(id) => {
+            if fs::write(BOOT_DISK_ID, format!("{id}\n")).is_ok() {
+                log(&format!("clé démarrée : {id}"));
+            }
+        }
+        None => log("clé démarrée sans numéro de série USB : une seule clé SecMet reconnue au rebranchement"),
+    }
 }
 
 fn cstring(text: &str) -> Result<CString> {
@@ -217,8 +322,12 @@ pub fn reattach(paths: &SysfsPaths) -> Result<Outcome> {
             "{SYSTEM_PARTUUID} absent : clé démarrée non identifiée"
         ))
     })?;
-    let device = find_partition(paths, &id)
-        .ok_or_else(|| HelperError::Refused(format!("partition système {id} non revenue")))?;
+    let device = choose_partition(
+        paths,
+        find_partitions(paths, &id),
+        read_boot_id().as_deref(),
+    )
+    .map_err(|e| HelperError::Refused(format!("partition système {id} {e}")))?;
 
     // Relevés avant le démontage : le chemin des loops change ensuite.
     let loops = loops_under(&paths.sys, MEDIUM);
@@ -405,7 +514,9 @@ pub fn main() -> i32 {
     // retentée toutes les 5 s, 12 fois au plus, puis seulement si elle change.
     let mut data_try: Option<(PathBuf, std::time::Instant, u32)> = None;
     let mut last_error = String::new();
+    let mut last_data_error = String::new();
     log("surveillance de la clé");
+    record_boot_id(&paths);
     loop {
         match reattach(&paths) {
             Ok(Outcome::Reattached { device, loops }) => log(&format!(
@@ -433,7 +544,20 @@ pub fn main() -> i32 {
         if data_mounted(&paths) {
             data_try = None;
         } else if !exhausted {
-            if let Some(data) = data_id.as_deref().and_then(|id| find_partition(&paths, id)) {
+            let chosen = data_id.as_deref().map(|id| {
+                choose_partition(
+                    &paths,
+                    find_partitions(&paths, id),
+                    read_boot_id().as_deref(),
+                )
+            });
+            if let Some(Err(e)) = &chosen {
+                if e != "non revenue" && *e != last_data_error {
+                    log(&format!("partition de données {e}"));
+                    last_data_error = e.clone();
+                }
+            }
+            if let Some(Ok(data)) = chosen {
                 let attempts = match &data_try {
                     Some((device, _, _)) if *device != data => 0,
                     Some((_, _, n)) => *n,
@@ -540,6 +664,97 @@ mod tests {
             None
         );
         assert_eq!(gpt_partition_number(|_, _| Some(vec![0u8; 512]), "x"), None);
+    }
+
+    /// sysfs simulé : deux clés USB (`sdb`, `sdc`) de même modèle, avec
+    /// leur numéro de série (vide : pas de numéro), deux partitions chacune.
+    fn two_keys(tmp: &Path, serials: [&str; 2]) -> SysfsPaths {
+        let sys = tmp.join("sys");
+        for (disk, serial, port) in [("sdb", serials[0], "1-1"), ("sdc", serials[1], "1-2")] {
+            let usb = sys.join("devices/pci0000:00/0000:00:14.0/usb1").join(port);
+            fs::create_dir_all(&usb).unwrap();
+            fs::write(usb.join("idVendor"), "0781\n").unwrap();
+            fs::write(usb.join("idProduct"), "5567\n").unwrap();
+            if !serial.is_empty() {
+                fs::write(usb.join("serial"), format!("{serial}\n")).unwrap();
+            }
+            let block = usb.join(format!("{port}:1.0/host6/target6:0:0/6:0:0:0/block/{disk}"));
+            for n in 1..=2 {
+                let part = block.join(format!("{disk}{n}"));
+                fs::create_dir_all(&part).unwrap();
+                fs::write(part.join("partition"), format!("{n}\n")).unwrap();
+            }
+            fs::create_dir_all(sys.join("block")).unwrap();
+            fs::create_dir_all(sys.join("class/block")).unwrap();
+            std::os::unix::fs::symlink(&block, sys.join("block").join(disk)).unwrap();
+            for n in 1..=2 {
+                std::os::unix::fs::symlink(
+                    block.join(format!("{disk}{n}")),
+                    sys.join("class/block").join(format!("{disk}{n}")),
+                )
+                .unwrap();
+            }
+        }
+        // Le contrôleur a aussi un « serial » : il ne doit jamais servir.
+        fs::write(
+            sys.join("devices/pci0000:00/0000:00:14.0/usb1/serial"),
+            "0000:00:14.0",
+        )
+        .unwrap();
+        fs::write(
+            sys.join("devices/pci0000:00/0000:00:14.0/usb1/idVendor"),
+            "1d6b",
+        )
+        .unwrap();
+        SysfsPaths {
+            sys,
+            proc: tmp.join("proc"),
+            dev: PathBuf::from("/dev"),
+        }
+    }
+
+    /// M3 : deux clés écrites depuis la même image portent les mêmes GUID ;
+    /// seule celle qui a démarré est rebranchée, sinon refus.
+    #[test]
+    fn only_the_booted_key_is_reattached() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = two_keys(tmp.path(), ["AAA111", "BBB222"]);
+        assert_eq!(
+            disk_hardware_id(&paths.sys, "sdb").as_deref(),
+            Some("0781:5567:AAA111")
+        );
+        let both = || vec![PathBuf::from("/dev/sdb2"), PathBuf::from("/dev/sdc2")];
+        assert_eq!(
+            choose_partition(&paths, both(), Some("0781:5567:BBB222")).unwrap(),
+            PathBuf::from("/dev/sdc2")
+        );
+        // Sans identité relevée : deux candidates, refus.
+        assert!(choose_partition(&paths, both(), None)
+            .unwrap_err()
+            .contains("2 clés"));
+        // Seule l'autre clé est revenue : jamais prise pour la nôtre.
+        assert_eq!(
+            choose_partition(
+                &paths,
+                vec![PathBuf::from("/dev/sdb2")],
+                Some("0781:5567:BBB222")
+            )
+            .unwrap_err(),
+            "non revenue"
+        );
+        // Sans identité, une seule candidate : comportement d'avant.
+        assert!(choose_partition(&paths, vec![PathBuf::from("/dev/sdb2")], None).is_ok());
+    }
+
+    /// Clés sans numéro de série USB : pas d'identité (jamais celle du
+    /// contrôleur), donc refus dès que deux partitions correspondent.
+    #[test]
+    fn keys_without_a_serial_are_never_told_apart_by_the_controller() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = two_keys(tmp.path(), ["", ""]);
+        assert_eq!(disk_hardware_id(&paths.sys, "sdb"), None);
+        let both = vec![PathBuf::from("/dev/sdb2"), PathBuf::from("/dev/sdc2")];
+        assert!(choose_partition(&paths, both, None).is_err());
     }
 
     #[test]

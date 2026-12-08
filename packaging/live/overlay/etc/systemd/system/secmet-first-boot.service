@@ -5,6 +5,10 @@
 # déclenché par udev), le service ne peut pas se contenter d'un After=.
 [Unit]
 Description=SecMet : premier demarrage (cle de signature, partition d'export)
+# Partitions de la clé démarrée contrôlées d'abord ; si un montage d'une
+# autre clé n'a pas pu être retiré, ce service ne démarre pas (L8).
+Requires=secmet-key-mounts.service
+After=secmet-key-mounts.service
 After=media-secmet\x2ddata.mount
 Requires=media-secmet\x2ddata.mount
 Before=secmet-app-update.service lightdm.service

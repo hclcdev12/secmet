@@ -2,6 +2,10 @@
 # partition de donnees (After= : arrete avant le point de montage).
 [Unit]
 Description=Copie finale du journal systeme SecMet sur la cle
+# Partitions de la clé démarrée contrôlées d'abord ; si un montage d'une
+# autre clé n'a pas pu être retiré, ce service ne démarre pas (L8).
+Requires=secmet-key-mounts.service
+After=secmet-key-mounts.service
 After=media-secmet\x2ddata.mount
 Requires=media-secmet\x2ddata.mount
 # Arrêté après la session graphique (ordre inverse de Before=) : la copie

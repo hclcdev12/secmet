@@ -55,7 +55,13 @@ echo "$mp $dev" >> "$FAKE_MOUNTS"
 SH
 cat > "$BIN/umount" <<'SH'
 #!/bin/sh
+# FAKE_UMOUNT=occupe : seul « umount -l » réussit ; =echec : tout échoue.
 echo "umount $*" >> "$FAKE_CALLS"
+case "${FAKE_UMOUNT:-}" in
+    echec) exit 32 ;;
+    occupe) [ "$1" = -l ] || exit 32 ;;
+esac
+[ "$1" = -l ] && shift
 awk -v m="$1" '$1 != m' "$FAKE_MOUNTS" > "$FAKE_MOUNTS.new"; mv "$FAKE_MOUNTS.new" "$FAKE_MOUNTS"
 SH
 cat > "$BIN/logger" <<'SH'
@@ -73,8 +79,9 @@ run() {
     printf '%b' "$3" > "$C/parts"
     printf '%b' "$4" > "$C/mounts"
     : > "$C/calls"; : > "$C/log"
+    RC=0
     FAKE_MEDIUM="$2" FAKE_PARTS="$C/parts" FAKE_MOUNTS="$C/mounts" \
-        FAKE_CALLS="$C/calls" FAKE_LOGGER="$C/log" PATH="$BIN:$PATH" sh "$SCRIPT"
+        FAKE_CALLS="$C/calls" FAKE_LOGGER="$C/log" PATH="$BIN:$PATH" sh "$SCRIPT" || RC=$?
 }
 check() { # <description> <commande…>
     local what="$1"; shift
@@ -119,6 +126,21 @@ check "copie en mémoire, une clé : gardée" test ! -s "$C/calls"
 run toram-deux "" "$TWO_KEYS" "/media/secmet-data /dev/sdc2\n/media/secmet-export /dev/sdb3\n"
 check "copie en mémoire, deux clés : rien de monté" test ! -s "$C/mounts"
 check "copie en mémoire, deux clés : journal" grep -q "plusieurs supports" "$C/log"
+
+# 6. Montage de l'autre clé occupé : démonté paresseusement, remplacé (L8).
+FAKE_UMOUNT=occupe run occupe /dev/sdb1 "$TWO_KEYS" \
+    "/media/secmet-data /dev/sdc2\n/media/secmet-export /dev/sdc3\n"
+check "occupé : démontage paresseux" grep -q "umount -l /media/secmet-data" "$C/calls"
+check "occupé : données de la clé démarrée" mounted /media/secmet-data /dev/sdb2
+check "occupé : code 0" test "$RC" = 0
+
+# 7. Démontage impossible : code 1 (les services de la clé ne démarrent
+# pas), rien n'est monté par-dessus.
+FAKE_UMOUNT=echec run indemontable /dev/sdb1 "$TWO_KEYS" \
+    "/media/secmet-data /dev/sdc2\n/media/secmet-export /dev/sdb3\n"
+check "indémontable : code 1" test "$RC" = 1
+check "indémontable : rien monté par-dessus" bash -c "! grep -q '^mount' '$C/calls'"
+check "indémontable : journal" grep -q "services de la clé non démarrés" "$C/log"
 
 echo
 if [[ $failures -gt 0 ]]; then
