@@ -159,14 +159,25 @@ impl DiskTarget {
         observer: &mut dyn Observer,
     ) -> Result<(), StepFailure> {
         let device = NvmeDevice::new(self.device.file()).map_err(Self::firmware_error)?;
+        // Disque en mode Failure (sanitize précédent en échec) : tant que le
+        // nouveau sanitize n'est pas vu en cours, l'échec lu est l'ancien
+        // (période de grâce, puis « aucun sanitize en cours »).
+        let was_failed = device
+            .sanitize_log()
+            .is_ok_and(|log| log.state == nvme::SanitizeState::Failed);
         device
             .start_sanitize(action)
             .map_err(Self::firmware_error)?;
+        let mut seen_running = false;
         Self::poll(observer, || {
             let log = device.sanitize_log().map_err(Self::firmware_error)?;
             Ok(match log.state {
-                nvme::SanitizeState::InProgress => Poll::Running(log.percent()),
+                nvme::SanitizeState::InProgress => {
+                    seen_running = true;
+                    Poll::Running(log.percent())
+                }
                 nvme::SanitizeState::Completed => Poll::Done,
+                nvme::SanitizeState::Failed if was_failed && !seen_running => Poll::NotStarted,
                 nvme::SanitizeState::Failed => {
                     Poll::Failed("journal sanitize : mode Failure".into())
                 }
@@ -193,6 +204,10 @@ impl DiskTarget {
         observer: &mut dyn Observer,
     ) -> Result<(), StepFailure> {
         let device = AtaDevice::for_transport(self.device.file(), self.transport);
+        // Mode Failure avant le départ : voir nvme_sanitize.
+        let was_failed = device
+            .sanitize_status()
+            .is_ok_and(|status| status.state == ata::SanitizeState::Failed);
         device
             .start_sanitize(operation)
             .map_err(Self::firmware_error)?;
@@ -204,6 +219,7 @@ impl DiskTarget {
                     seen_running = true;
                     Poll::Running(status.percent())
                 }
+                ata::SanitizeState::Failed if was_failed && !seen_running => Poll::NotStarted,
                 ata::SanitizeState::Failed => Poll::Failed("SANITIZE STATUS EXT : échec".into()),
                 // Achevé sans erreur (bit 15) : terminé, même sans avoir été
                 // vu en cours (opération très rapide).

@@ -79,7 +79,8 @@ pub enum Blocker {
     PasswordAttemptsExpired,
     /// Un sanitize est déjà en cours.
     SanitizeInProgress,
-    /// Le dernier sanitize a échoué (mode Failure).
+    /// Le dernier sanitize a échoué (mode Failure) et le disque n'offre
+    /// aucun sanitize pour en sortir (sinon le plan s'y limite).
     SanitizeFailed,
 }
 
@@ -361,8 +362,14 @@ pub fn decide(
         });
     }
 
-    // 3. Blocages levables.
+    // 3. Blocages levables. Dernier sanitize en échec (mode Failure) : pas
+    // un blocage en soi, le disque accepte un nouveau sanitize, qui l'en
+    // sort s'il réussit (ACS-3 « Sanitize Operation Failed », NVMe
+    // « Sanitize Failure Mode ») ; seuls les sanitize restent candidats
+    // (étape 4). Jusqu'à la 0.6.7, le disque restait bloqué pour toujours
+    // (audit de logique du 2026-12-08, M3).
     let mut blockers = Vec::new();
+    let mut sanitize_failed = false;
     if let Some(ata) = target.ata {
         if ata.security_locked {
             blockers.push(Blocker::SecurityLocked);
@@ -372,16 +379,19 @@ pub fn decide(
         }
         match ata.sanitize_state {
             SanitizeState::InProgress => blockers.push(Blocker::SanitizeInProgress),
-            SanitizeState::Failed => blockers.push(Blocker::SanitizeFailed),
+            SanitizeState::Failed => sanitize_failed = true,
             SanitizeState::Idle => {}
         }
     }
     if let Some(nvme) = target.nvme {
         match nvme.sanitize_state {
             SanitizeState::InProgress => blockers.push(Blocker::SanitizeInProgress),
-            SanitizeState::Failed => blockers.push(Blocker::SanitizeFailed),
+            SanitizeState::Failed => sanitize_failed = true,
             SanitizeState::Idle => {}
         }
+    }
+    if !blockers.is_empty() && sanitize_failed {
+        blockers.push(Blocker::SanitizeFailed);
     }
     if !blockers.is_empty() {
         blockers.sort();
@@ -396,7 +406,16 @@ pub fn decide(
     }
 
     // 4. Candidats et exclusions.
-    let (available, excluded) = candidates(target, policy, preferences);
+    let (mut available, excluded) = candidates(target, policy, preferences);
+    if sanitize_failed {
+        available.retain(|s| s.method.is_sanitize());
+        if available.is_empty() {
+            return Ok(Verdict::Blocked {
+                reasons: vec![Blocker::SanitizeFailed],
+                guidance: vec![Guidance::ClearSanitizeFailure],
+            });
+        }
+    }
     let Some(primary) = available.first().cloned() else {
         return Ok(Verdict::Refused {
             reasons: vec![RefusalReason::NoMethodAvailable],
@@ -1352,8 +1371,11 @@ mod tests {
                 guidance: vec![Guidance::WaitForSanitize]
             }
         );
+        // Mode Failure sans sanitize offert : bloqué.
         let mut failed = sata_hdd();
-        failed.ata.as_mut().unwrap().sanitize_state = SanitizeState::Failed;
+        let ata = failed.ata.as_mut().unwrap();
+        ata.sanitize_state = SanitizeState::Failed;
+        ata.sanitize_supported = false;
         assert_eq!(
             plan_or_verdict(&failed),
             Verdict::Blocked {
@@ -1361,6 +1383,35 @@ mod tests {
                 guidance: vec![Guidance::ClearSanitizeFailure]
             }
         );
+    }
+
+    /// Mode Failure : un nouveau sanitize l'en sort ; seuls les sanitize
+    /// sont proposés, jamais l'écriture hôte (refusée par le disque).
+    #[test]
+    fn sanitize_failure_mode_offers_only_a_new_sanitize() {
+        let mut failed = sata_hdd();
+        failed.ata.as_mut().unwrap().sanitize_state = SanitizeState::Failed;
+        let Verdict::Ready(plan) = plan_or_verdict(&failed) else {
+            panic!("plan attendu");
+        };
+        assert!(plan.steps().all(|s| s.method.is_sanitize()), "{plan:?}");
+
+        let mut nvme = nvme_full();
+        nvme.nvme.as_mut().unwrap().sanitize_state = SanitizeState::Failed;
+        let Verdict::Ready(plan) = plan_or_verdict(&nvme) else {
+            panic!("plan attendu");
+        };
+        assert!(plan.steps().all(|s| s.method.is_sanitize()), "{plan:?}");
+
+        // Avec un autre blocage, le mode Failure est cité aussi.
+        let mut both = sata_hdd();
+        let ata = both.ata.as_mut().unwrap();
+        ata.sanitize_state = SanitizeState::Failed;
+        ata.security_locked = true;
+        let Verdict::Blocked { reasons, .. } = plan_or_verdict(&both) else {
+            panic!("blocage attendu");
+        };
+        assert!(reasons.contains(&Blocker::SanitizeFailed));
     }
 
     // --- Destruction recommandée (jamais exécutée).

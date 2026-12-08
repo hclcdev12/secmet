@@ -146,9 +146,9 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "das Ende des laufenden Sanitize abwarten",
     ),
     (
-        "sortir le disque du mode Failure (nouvel inventaire)",
-        "clear the disk's Failure mode (new inventory)",
-        "den Failure-Modus des Datenträgers beenden (neue Inventur)",
+        "disque en mode Failure sans sanitize disponible pour l'en sortir",
+        "disk in Failure mode with no sanitize available to clear it",
+        "Datenträger im Failure-Modus, kein Sanitize verfügbar, um ihn zu beenden",
     ),
     (
         "dégeler par mise en veille",

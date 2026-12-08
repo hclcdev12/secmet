@@ -71,6 +71,18 @@ impl EraseMethod {
         !matches!(self, Self::HostOverwrite { .. })
     }
 
+    /// Commande Sanitize (ATA ou NVMe) ? Seule voie de sortie d'un disque
+    /// en mode Failure, qui refuse les écritures sur le support.
+    pub const fn is_sanitize(self) -> bool {
+        self.is_ata_sanitize()
+            || matches!(
+                self,
+                Self::NvmeSanitizeBlockErase
+                    | Self::NvmeSanitizeCryptoErase
+                    | Self::NvmeSanitizeOverwrite { .. }
+            )
+    }
+
     /// Utilise le Sanitize feature set ATA ?
     pub const fn is_ata_sanitize(self) -> bool {
         matches!(

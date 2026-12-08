@@ -121,7 +121,7 @@ pub fn guidance_label(code: &str) -> String {
         "UnlockWithPassword" => tr("déverrouiller le disque avec son mot de passe ATA"),
         "PowerCycle" => tr("couper puis remettre l'alimentation du disque"),
         "WaitForSanitize" => tr("attendre la fin du sanitize en cours"),
-        "ClearSanitizeFailure" => tr("sortir le disque du mode Failure (nouvel inventaire)"),
+        "ClearSanitizeFailure" => tr("disque en mode Failure sans sanitize disponible pour l'en sortir"),
         "SuspendToRam" => tr("dégeler par mise en veille"),
         "RemoveForeignPassword" => tr("retirer le mot de passe ATA posé par un tiers"),
         "AttachNatively" => tr("brancher le disque en SATA natif plutôt que sur un pont USB"),
