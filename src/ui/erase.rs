@@ -420,6 +420,18 @@ pub(super) fn launch_erase_operations_with_passes(
     operations_active: Rc<Cell<bool>>,
     hdd_passes: u8,
 ) {
+    // Lot qui interdit d'effacer : refus avant toute autorisation et avant
+    // de toucher à la session de certificats (une relance des échecs y
+    // remettrait les disques à zéro pour rien).
+    if let Some(e) = super::lot_ui::start_blocked() {
+        super::lot_ui::forget_pending_replace();
+        show_error_dialog(&window, &tr("Lot"), &e);
+        global_status.set_markup("");
+        start_button.set_sensitive(true);
+        refresh_button.set_sensitive(true);
+        select_all_button.set_sensitive(true);
+        return;
+    }
     if let Err(e) = helper_client::ensure() {
         show_error_dialog(&window, &tr("Autorisation requise"), &e);
         global_status.set_markup("");
@@ -1008,6 +1020,11 @@ fn apply_condemnation(
 ) {
     let name = disk.name.clone();
     let disks = std::slice::from_ref(disk);
+    if let Some(e) = super::lot_ui::start_blocked() {
+        super::lot_ui::forget_pending_replace();
+        show_error_dialog(&ctx.window, &tr("Lot"), &e);
+        return;
+    }
     certificate::ensure_session_for_disks(disks);
     if let Err(e) = super::lot_ui::register_start(disks) {
         show_error_dialog(&ctx.window, &tr("Lot"), &e);

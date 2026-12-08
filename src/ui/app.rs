@@ -648,6 +648,9 @@ pub(super) fn build_ui(app: &Application) {
     let operations_active_for_retry = operations_active.clone();
     let smart_auth_ok_for_retry = smart_auth_ok.clone();
     retry_failed_button.connect_clicked(move |_| {
+        // La relance ne passe pas par « Machine déjà dans le lot » : aucun
+        // « Remplacer » d'un lancement précédent ne doit la viser.
+        super::lot_ui::forget_pending_replace();
         let failed_disks = {
             let states = job_states_for_retry.borrow();
             if states.values().any(|r| r.status == JobState::Running) {

@@ -65,6 +65,21 @@ fn broken_text() -> Option<String> {
     BLOCKED.with(|b| b.borrow().clone())
 }
 
+/// Avant tout lancement (et avant de toucher à la session de
+/// certificats) : message si le lot interdit d'effacer.
+pub(super) fn start_blocked() -> Option<String> {
+    if enabled() {
+        broken_text()
+    } else {
+        None
+    }
+}
+
+/// Oublie un « Remplacer » choisi pour un lancement qui n'a pas eu lieu.
+pub(super) fn forget_pending_replace() {
+    PENDING_REPLACE.set(None);
+}
+
 /// Lots : toujours sur la clé (dossier de données dédié), sinon sur
 /// demande (Réglages, « Mode lot »).
 pub(super) fn enabled() -> bool {
@@ -248,6 +263,8 @@ pub(super) fn open_lot_id() -> Option<String> {
 }
 
 fn set_active(lot: Option<Lot>) {
+    // Un « Remplacer » vise une entrée du lot précédent.
+    PENDING_REPLACE.set(None);
     // Plus de lot (clôturé, abandonné) : plus rien à bloquer.
     if lot.is_none() {
         BLOCKED.with(|b| *b.borrow_mut() = None);
@@ -438,13 +455,7 @@ fn startup_lot(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
             let mut notices = Vec::new();
             match lot.recover() {
                 Err(e) => {
-                    let e = trf(
-                        "lot {id} : reprise impossible : {error}",
-                        &[("id", &id), ("error", &e)],
-                    );
-                    fail(&e);
-                    show_error_dialog(window, &tr("Lot"), &broken_text().unwrap_or(e));
-                    on_done();
+                    show_unrecoverable_dialog(window, lot.dir().to_path_buf(), &id, &e, on_done);
                     return;
                 }
                 Ok(report) => {
@@ -465,12 +476,32 @@ fn startup_lot(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
             // Clôture ou abandon journalisés juste avant une coupure : le lot
             // est archivé, il n'y a plus de lot en cours.
             if lot.state().status != lot::LotStatus::Open {
+                let closed = lot.state().status == lot::LotStatus::Closed;
                 let message = match lot.archive(&paths::archive_dir()) {
-                    Ok(archived) => trf(
-                        "Le lot {id} avait été clôturé ou abandonné juste avant l'arrêt de \
-                         SecMet : il est archivé ({path}).",
-                        &[("id", &id), ("path", &archived.display().to_string())],
-                    ),
+                    Ok(archived) => {
+                        let mut text = trf(
+                            "Le lot {id} avait été clôturé ou abandonné juste avant l'arrêt \
+                             de SecMet : il est archivé ({path}).",
+                            &[("id", &id), ("path", &archived.display().to_string())],
+                        );
+                        // Clôture journalisée, livrables peut-être pas encore
+                        // copiés : copie refaite, comme à la clôture.
+                        if closed {
+                            text.push_str("\n\n");
+                            text.push_str(&match export_closed(&archived, &id) {
+                                Ok(Some(target)) => trf(
+                                    "Livrables copiés : {path}",
+                                    &[("path", &target.display().to_string())],
+                                ),
+                                Ok(None) => String::new(),
+                                Err(e) => trf(
+                                    "Copie des livrables impossible : {error}",
+                                    &[("error", &e)],
+                                ),
+                            });
+                        }
+                        text.trim_end().to_string()
+                    }
                     Err(e) => trf(
                         "Le lot {id} avait été clôturé ou abandonné juste avant l'arrêt de \
                          SecMet, mais son archivage a échoué : {error}",
@@ -511,6 +542,91 @@ fn startup_lot(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
         }
         Ok(None) => show_open_dialog(window, on_done),
     }
+}
+
+/// Lot ouvert qui ne peut pas être repris (journal rompu ou modifié,
+/// `lot.json` en avance) : aucun effacement ne peut y être enregistré.
+/// « Mettre de côté » le range intact dans l'archive et propose un nouveau
+/// lot ; « Plus tard » laisse les effacements bloqués (audit de logique du
+/// 2026-12-08, M1 : sans cette issue, l'opérateur restait bloqué).
+fn show_unrecoverable_dialog(
+    window: &ApplicationWindow,
+    dir: PathBuf,
+    id: &str,
+    error: &str,
+    on_done: Box<dyn FnOnce()>,
+) {
+    let (dialog, content, buttons) = dialog_frame(window, &tr("Lot illisible"));
+    content.append(&note(&trf(
+        "Le lot {id} ne peut pas être repris : {error}. Son journal est abîmé ou a été \
+         modifié ; aucun effacement ne peut plus y être enregistré.\n\n« Mettre de côté » le \
+         range intact dans l'archive, pour examen, et permet d'ouvrir un nouveau lot.",
+        &[("id", id), ("error", error)],
+    )));
+    let later = Button::with_label(&tr("Plus tard"));
+    let aside = Button::with_label(&tr("Mettre de côté"));
+    aside.add_css_class("suggested-action");
+    buttons.append(&later);
+    buttons.append(&aside);
+    content.append(&buttons);
+    let done: Done = Rc::new(RefCell::new(Some(on_done)));
+    let blocked = trf(
+        "Lot {id} illisible ({error}) : aucun effacement ne sera lancé. Relancez SecMet \
+         pour le mettre de côté.",
+        &[("id", id), ("error", error)],
+    );
+    {
+        let dialog = dialog.clone();
+        let window = window.clone();
+        let done = done.clone();
+        let id = id.to_string();
+        let blocked = blocked.clone();
+        aside.connect_clicked(move |_| {
+            // Pris avant la fermeture : close_request n'a plus rien à faire.
+            let Some(f) = done.borrow_mut().take() else {
+                return;
+            };
+            dialog.close();
+            match Lot::set_aside(&dir, &paths::archive_dir()) {
+                Ok(path) => {
+                    show_error_dialog(
+                        &window,
+                        &tr("Lot"),
+                        &trf(
+                            "Lot {id} mis de côté : {path}",
+                            &[("id", &id), ("path", &path.display().to_string())],
+                        ),
+                    );
+                    show_open_dialog(&window, f);
+                }
+                Err(e) => {
+                    block(blocked.clone());
+                    show_error_dialog(&window, &tr("Lot"), &e);
+                    f();
+                }
+            }
+        });
+    }
+    {
+        let dialog = dialog.clone();
+        let done = done.clone();
+        later.connect_clicked(move |_| {
+            dialog.close();
+            once(&done);
+        });
+    }
+    {
+        let done = done.clone();
+        dialog.connect_close_request(move |_| {
+            // Fermé sans choisir, ou « Plus tard » : effacements bloqués.
+            if done.borrow().is_some() {
+                block(blocked.clone());
+            }
+            once(&done);
+            glib::Propagation::Proceed
+        });
+    }
+    dialog.present();
 }
 
 fn show_open_dialog(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
@@ -776,10 +892,9 @@ pub(super) fn check_before_erase(
 /// (avant le premier bloc effacé). Erreur : le lot ne peut pas être écrit,
 /// l'effacement ne doit pas être lancé (texte pour l'opérateur).
 pub(super) fn register_start(disks: &[Disk]) -> Result<(), String> {
-    if enabled() {
-        if let Some(text) = broken_text() {
-            return Err(text);
-        }
+    if let Some(text) = start_blocked() {
+        PENDING_REPLACE.set(None);
+        return Err(text);
     }
     if !is_active() {
         return Ok(());
@@ -1084,6 +1199,23 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
             }
         }
         Err(e) => Err(Box::new((Some(lot), e))),
+    }
+}
+
+/// Livrables d'un lot clôturé (archivé en `archived`) copiés là où la
+/// clôture les copie : dossier de sortie sur un poste, partition d'export
+/// sur la clé (absente : `None`).
+fn export_closed(archived: &std::path::Path, lot_id: &str) -> Result<Option<PathBuf>, String> {
+    let lot = Lot::load(archived)?;
+    let deliverables = lot::deliverables(&lot)?;
+    let target = if crate::output::applies() {
+        Some(crate::output::resolve().dir)
+    } else {
+        lot::export_mount_on_key()
+    };
+    match target {
+        None => Ok(None),
+        Some(mount) => lot::copy_to_export(&mount, lot_id, &deliverables).map(Some),
     }
 }
 

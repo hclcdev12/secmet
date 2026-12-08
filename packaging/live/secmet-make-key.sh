@@ -103,21 +103,38 @@ open_lot_blocker() {
 # <<< open_lot_blocker
 
 if [[ "$SYSTEM_ONLY" -eq 1 ]]; then
+    # Nettoyage sur tout chemin de sortie de la vérification (die, umount
+    # en échec sous set -e) ; remplacé par le cleanup général plus bas.
+    CHECK_MNT=""
+    early_cleanup() {
+        if [[ -n "$CHECK_MNT" ]]; then
+            umount "$CHECK_MNT" 2>/dev/null || true
+            rmdir "$CHECK_MNT" 2>/dev/null || true
+        fi
+        [[ -n "$LOOP" ]] && losetup -d "$LOOP" 2>/dev/null || true
+    }
+    trap early_cleanup EXIT
     IMAGE_VERSION=$(sed -n 's/^secmet \([^ ;~]*\).*/\1/p' "$LIVE_DIR/VERSION" 2>/dev/null | head -1)
     [[ -n "$IMAGE_VERSION" ]] || die "$LIVE_DIR/VERSION illisible : version de l'image inconnue"
-    CHECK_MNT="$(mktemp -d)"
-    if mount -o ro "$(part 2)" "$CHECK_MNT"; then
-        blocker="$(open_lot_blocker "$CHECK_MNT" "$IMAGE_VERSION")"
-        umount "$CHECK_MNT"; rmdir "$CHECK_MNT"
+    # Partition de données déjà montée (bureau, montage à la main) : lue
+    # là où elle est ; un second montage en lecture seule serait refusé.
+    # Sinon montage en lecture seule sans rejouer son journal (noload) :
+    # rien n'est écrit sur la clé.
+    DATA_MP="$(findmnt -rno TARGET -S "$(part 2)" 2>/dev/null | head -1 || true)"
+    if [[ -n "$DATA_MP" ]]; then
+        blocker="$(open_lot_blocker "$DATA_MP" "$IMAGE_VERSION")"
     else
-        rmdir "$CHECK_MNT"
-        [[ -n "$LOOP" ]] && losetup -d "$LOOP"
-        die "partition de données $(part 2) illisible : lots ouverts non vérifiés"
+        CHECK_MNT="$(mktemp -d)"
+        mount -t ext4 -o ro,noload "$(part 2)" "$CHECK_MNT" \
+            || die "partition de données $(part 2) illisible : lots ouverts non vérifiés"
+        blocker="$(open_lot_blocker "$CHECK_MNT" "$IMAGE_VERSION")"
+        umount "$CHECK_MNT" || die "démontage de $CHECK_MNT impossible"
+        rmdir "$CHECK_MNT"; CHECK_MNT=""
     fi
     if [[ -n "$blocker" ]]; then
-        [[ -n "$LOOP" ]] && losetup -d "$LOOP"
         die "lot $blocker ouvert : avec l'image secmet $IMAGE_VERSION, il reprendrait sous une autre version. Clôturez-le d'abord (SecMet, bouton Clôturer), puis relancez."
     fi
+    trap - EXIT
 fi
 
 # Réécriture complète : tout démonter. Système seul : seule la partition 1

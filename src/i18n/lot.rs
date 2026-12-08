@@ -133,11 +133,6 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Charge nicht verwendbar ({error}). Es wird keine Löschung gestartet: Sie würde nicht in der Charge erfasst. Geben Sie Platz auf der Datenpartition frei, falls sie voll ist, und starten Sie SecMet neu.",
     ),
     (
-        "lot {id} : reprise impossible : {error}",
-        "batch {id}: cannot be resumed: {error}",
-        "Charge {id}: Wiederaufnahme nicht möglich: {error}",
-    ),
-    (
         "Dernière ligne du journal du lot incomplète (coupure pendant son écriture) : retirée, et le retrait est consigné au journal.",
         "Last line of the batch journal incomplete (power loss while it was written): removed, and the removal is recorded in the journal.",
         "Letzte Zeile des Chargenjournals unvollständig (Stromausfall beim Schreiben): entfernt, die Entfernung ist im Journal vermerkt.",
@@ -161,6 +156,28 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Lot {id} ouvert sous {lot_software}, ce SecMet est {software} : un lot n'est traité que par une seule version. Clôturez-le ; aucun effacement ne sera lancé dans ce lot.",
         "Batch {id} was opened under {lot_software}, this SecMet is {software}: a batch is processed by a single version. Close it; no erasure will be started in this batch.",
         "Charge {id} wurde unter {lot_software} eröffnet, dieses SecMet ist {software}: Eine Charge wird nur von einer einzigen Version bearbeitet. Schließen Sie sie ab; in dieser Charge wird keine Löschung gestartet.",
+    ),
+    (
+        "Livrables copiés : {path}",
+        "Deliverables copied: {path}",
+        "Ergebnisdateien kopiert: {path}",
+    ),
+    ("Lot illisible", "Unreadable batch", "Charge nicht lesbar"),
+    (
+        "Le lot {id} ne peut pas être repris : {error}. Son journal est abîmé ou a été modifié ; aucun effacement ne peut plus y être enregistré.\n\n« Mettre de côté » le range intact dans l'archive, pour examen, et permet d'ouvrir un nouveau lot.",
+        "Batch {id} cannot be resumed: {error}. Its journal is damaged or was modified; no erasure can be recorded in it any more.\n\n\"Set aside\" stores it untouched in the archive, for examination, and lets you open a new batch.",
+        "Charge {id} kann nicht fortgesetzt werden: {error}. Ihr Journal ist beschädigt oder wurde verändert; es kann keine Löschung mehr darin erfasst werden.\n\n„Beiseitelegen“ legt sie unverändert im Archiv ab, zur Prüfung, und ermöglicht das Eröffnen einer neuen Charge.",
+    ),
+    ("Mettre de côté", "Set aside", "Beiseitelegen"),
+    (
+        "Lot {id} illisible ({error}) : aucun effacement ne sera lancé. Relancez SecMet pour le mettre de côté.",
+        "Batch {id} unreadable ({error}): no erasure will be started. Restart SecMet to set it aside.",
+        "Charge {id} nicht lesbar ({error}): Es wird keine Löschung gestartet. Starten Sie SecMet neu, um sie beiseitezulegen.",
+    ),
+    (
+        "Lot {id} mis de côté : {path}",
+        "Batch {id} set aside: {path}",
+        "Charge {id} beiseitegelegt: {path}",
     ),
     ("Clôturer le lot", "Close the batch", "Charge abschließen"),
     (

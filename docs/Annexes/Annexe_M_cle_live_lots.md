@@ -96,6 +96,8 @@ La variable **`SECMET_DATA_DIR`** (chemin absolu, renseignée par la session liv
   - rejoue les lignes que `lot.json` ne reflète pas encore (écriture de `lot.json` refusée après celle du journal, partition pleine ou coupure) : une machine conclue le reste, aucun numéro d'entrée n'est réutilisé, une clôture ou un abandon journalisés font archiver le lot ;
   - retire une dernière ligne incomplète (coupure pendant son écriture ; `lot.json` ne l'avait jamais prise en compte) et consigne ce retrait au journal (`journal_repaired`, octets retirés et leur empreinte) ; une ligne complète dont seule la fin de ligne manque est gardée ;
   - refuse une rupture de la chaîne ailleurs (altération) ou un `lot.json` en avance sur le journal.
+  - une clôture journalisée dont les livrables n'avaient pas encore été copiés : copie refaite (dossier de sortie sur un poste, partition d'export sur la clé).
+- Lot qui ne peut pas être repris (chaîne rompue, `lot.json` en avance) : SecMet propose **Mettre de côté**, qui le range intact dans l'archive sous `<id>-inutilisable-<date>`, pour examen ; il n'est plus repris ni exporté, et un nouveau lot peut être ouvert. **Plus tard** laisse les effacements bloqués jusqu'à une relance.
 - Un lot qui ne peut plus être écrit (journal ou `lot.json` refusés, reprise impossible) bloque tout effacement jusqu'à la relance de SecMet, avec un bandeau et un message : un effacement lancé quand même ne serait pas enregistré au lot. Jusqu'à la 0.6.7, l'erreur n'allait qu'à la sortie d'erreur et les effacements continuaient hors du lot.
 
 ## M.5 Clôture et compilation

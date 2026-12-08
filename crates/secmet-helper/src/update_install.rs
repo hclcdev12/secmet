@@ -411,4 +411,18 @@ mod tests {
         assert!(target.join("garde").exists());
         assert!(fs::symlink_metadata(&stage).unwrap().is_dir());
     }
+
+    /// Le refus de retour en arrière compare à la version du helper : elle
+    /// doit rester celle du produit (Cargo.toml racine), sinon le refus est
+    /// inopérant ou bloque toute mise à jour.
+    #[test]
+    fn helper_version_is_the_product_version() {
+        let root = include_str!("../../../Cargo.toml");
+        let line = format!("version = \"{}\"", env!("CARGO_PKG_VERSION"));
+        assert!(
+            root.lines().any(|l| l.trim() == line),
+            "secmet-helper {} ≠ version de SecMet (Cargo.toml)",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
 }

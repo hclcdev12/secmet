@@ -1083,6 +1083,28 @@ impl Lot {
         })
     }
 
+    /// Met de côté le dossier d'un lot ouvert qui ne peut pas être repris
+    /// (journal rompu, `lot.json` en avance) : renommé intact sous
+    /// `archive_root` en `<id>-inutilisable-<date>`, pour examen. Il n'est
+    /// plus ni repris (`find_open`) ni exporté (son identifiant n'est plus
+    /// celui de son dossier) ; un nouveau lot peut être ouvert.
+    pub fn set_aside(dir: &Path, archive_root: &Path) -> Result<PathBuf, String> {
+        let id = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| format!("{} : nom de lot illisible", dir.display()))?;
+        create_private_dir(archive_root)?;
+        let stamp = crate::clock::now().format("%Y%m%d-%H%M%S");
+        let target = archive_root.join(format!("{id}-inutilisable-{stamp}"));
+        if target.exists() {
+            return Err(format!("{} existe déjà", target.display()));
+        }
+        fs::rename(dir, &target)
+            .map_err(|e| format!("{} → {} : {e}", dir.display(), target.display()))?;
+        fsync_dir(archive_root)?;
+        Ok(target)
+    }
+
     /// Déplace un lot clôturé ou abandonné sous `archive_root` (même
     /// support : renommage).
     pub fn archive(self, archive_root: &Path) -> Result<PathBuf, String> {
@@ -1981,6 +2003,43 @@ mod tests {
         let mut ahead = Lot::load(lot.dir()).unwrap();
         ahead.state.journal_seq = Some(9);
         assert!(ahead.recover().unwrap_err().contains("s'arrête à 2"));
+    }
+
+    /// Lot impossible à reprendre : mis de côté intact, plus repris ni
+    /// exporté, un nouveau lot peut s'ouvrir.
+    #[test]
+    fn an_unrecoverable_lot_is_set_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lots = tmp.path().join("lots");
+        let archive = tmp.path().join("archive");
+        let mut lot = Lot::open(&lots, "Jean", "", "secmet", LotScope::Machines).unwrap();
+        lot.start_machine(machine("PC1"), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        let path = lot.dir().join(JOURNAL_FILE);
+        let journal = fs::read_to_string(&path)
+            .unwrap()
+            .replace("\"Jean\"", "\"Paul\"");
+        fs::write(&path, &journal).unwrap();
+        let mut found = Lot::find_open(&lots).unwrap().unwrap();
+        assert!(found.recover().is_err());
+
+        let aside = Lot::set_aside(found.dir(), &archive).unwrap();
+        assert!(aside
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with(&format!("{}-inutilisable-", lot.id())));
+        assert_eq!(
+            fs::read_to_string(aside.join(JOURNAL_FILE)).unwrap(),
+            journal
+        );
+        assert!(Lot::find_open(&lots).unwrap().is_none());
+        let mount = tmp.path().join("export");
+        fs::create_dir(&mount).unwrap();
+        let sync = export_archived(&archive, &mount, None);
+        assert!(sync.copied.is_empty() && sync.errors.is_empty());
+        assert!(Lot::open(&lots, "Jean", "", "secmet", LotScope::Machines).is_ok());
     }
 
     /// Lot d'une version antérieure (sans `journal_seq`) : rien de rejoué.
