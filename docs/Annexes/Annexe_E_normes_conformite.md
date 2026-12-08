@@ -185,10 +185,10 @@ Les commandes sont émises par `secmet-helper` sur un nœud ouvert en exclusif, 
 |------------------------|--------|--------|-------------|
 | Clear / overwrite | Clear | **Oui** | Écriture hôte vérifiée (1 passe + zéros par défaut) |
 | Purge par crypto-erase | Purge | **Oui** | SANITIZE crypto scramble, NVMe Sanitize crypto, Format NVM SES=2 ; l'acquittement est pris en défaut par les canaris si le firmware n'efface pas |
-| Purge par block erase | Purge | **Oui** | SANITIZE block erase, NVMe Sanitize block erase, Format NVM SES=1 |
-| Secure erase interne (ATA) | Purge / Clear | **Oui** | SECURITY ERASE : Purge sur HDD et en enhanced sur SSD, Clear en normal sur SSD |
+| Purge par block erase | Purge | **Oui** | SANITIZE block erase, NVMe Sanitize block erase. Format NVM SES=1 (user data) : **Clear** sous la politique `nist-800-88r2` (§4.1), Purge seulement sous l'ancienne `nist-800-88r1` |
+| Secure erase interne (ATA) | Purge / Clear | **Oui** | SECURITY ERASE : Purge sur HDD ; sur SSD, **Clear** en enhanced comme en normal sous `nist-800-88r2` (§4.1) ; Purge en enhanced seulement sous l'ancienne `nist-800-88r1` |
 | Destruction physique | Destruction | **Non** | Recommandée ou requise sur le certificat (sort du support) ; bordereau de destruction dans le PDF de lot |
-| Overwrite sur SSD | — | **Repli seulement** | Clear, jamais Purge |
+| Overwrite sur SSD | — | **Repli seulement** | Écriture hôte : Clear, jamais Purge. SANITIZE OVERWRITE n'est jamais proposé sur un SSD (usure inutile, sans garantie sur la réserve de cellules), seulement sur un disque dur |
 
 ---
 

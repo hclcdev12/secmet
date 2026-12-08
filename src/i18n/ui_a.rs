@@ -322,9 +322,9 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Klassisch — 3 Zufallsdurchgänge + Nullen",
     ),
     (
-        "<small>⏱ Rapide ≈ 2× moins long. Une seule passe suffit (NIST SP 800-88).\nLes SSD passent par les commandes firmware (Purge) — ce choix ne les concerne pas.</small>",
-        "<small>⏱ Fast ≈ 2× shorter. A single pass is enough (NIST SP 800-88).\nSSDs use firmware commands (Purge) — this choice does not apply to them.</small>",
-        "<small>⏱ Schnell ≈ 2× kürzer. Ein einziger Durchgang genügt (NIST SP 800-88).\nSSDs verwenden Firmware-Befehle (Purge) — diese Wahl betrifft sie nicht.</small>",
+        "<small>⏱ Rapide ≈ 2× moins long. Une seule passe suffit (NIST SP 800-88).\nCe choix ne vaut que pour l'effacement par écriture : disques durs, et disques sans commande firmware utilisable (pont USB, par exemple). Les SSD passent d'abord par leurs commandes firmware.</small>",
+        "<small>⏱ Fast ≈ 2× shorter. A single pass is enough (NIST SP 800-88).\nThis choice only applies to erasure by writing: hard disks, and disks with no usable firmware command (behind a USB bridge, for example). SSDs go through their firmware commands first.</small>",
+        "<small>⏱ Schnell ≈ 2× kürzer. Ein einziger Durchgang genügt (NIST SP 800-88).\nDiese Wahl gilt nur für das Löschen durch Schreiben: Festplatten und Datenträger ohne nutzbaren Firmware-Befehl (z. B. hinter einer USB-Brücke). SSDs durchlaufen zuerst ihre Firmware-Befehle.</small>",
     ),
     (
         "<span size='large' weight='bold'>🔄 Opération en cours...</span>",
