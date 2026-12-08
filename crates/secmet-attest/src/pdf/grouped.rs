@@ -706,7 +706,7 @@ pub fn render_grouping(
                 a.erasure.method_label.clone()
             };
             let mut certificate = a.certificate_id.clone();
-            if let EntryStatus::Redone { by } = &e.status {
+            if let EntryStatus::Redone { by, .. } = &e.status {
                 certificate = format!("{certificate} ({})", fill(g.redone_by, &[("id", by)]));
             }
             row(

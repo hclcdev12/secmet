@@ -40,11 +40,23 @@ pub fn run() -> Result<(), String> {
     .map_err(|e| format!("interface graphique : {e}"))
 }
 
-/// Alertes de la synthèse pour les dossiers refusés.
+/// Dossier en tête d'un message de refus (« <chemin> : <raison> »).
+fn refused_dir(message: &str) -> &Path {
+    Path::new(message.split(" : ").next().unwrap_or(message))
+}
+
+/// Alertes de la synthèse pour les dossiers refusés : le nom du dossier
+/// seulement, sans le chemin local de l'opérateur (`/home/<nom>/…`).
 fn refusal_alerts(refused: &[String]) -> impl Iterator<Item = String> + '_ {
-    refused
-        .iter()
-        .map(|r| format!("dossier refusé, absent de ce regroupement : {r}"))
+    refused.iter().map(|r| {
+        let dir = refused_dir(r);
+        let reason = r.get(dir.as_os_str().len()..).unwrap_or_default();
+        let name = dir.file_name().map_or_else(
+            || dir.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        format!("dossier refusé, absent de ce regroupement : {name}{reason}")
+    })
 }
 
 /// Dossier proposé pour les regroupements : `Documents/SecMet-Regroupements`.
@@ -137,7 +149,15 @@ impl App {
                         self.lots.push(lot);
                     }
                 }
-                self.refused.extend(found.refused);
+                for r in found.refused {
+                    if !self.refused.contains(&r) {
+                        self.refused.push(r);
+                    }
+                }
+                // Un dossier corrigé puis ajouté à nouveau n'est plus refusé.
+                let lots = &self.lots;
+                self.refused
+                    .retain(|r| !lots.iter().any(|l| refused_dir(r).starts_with(&l.dir)));
                 self.regroup();
             }
         }
