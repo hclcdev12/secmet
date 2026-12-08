@@ -29,6 +29,10 @@ if [ -z "$EXP" ]; then
     exit 0
 fi
 
+export SECMET_LIB="$ROOT_DIR/packaging/live/overlay/usr/local/lib/secmet"
+export SECMET_ROOT_UID
+SECMET_ROOT_UID=$(id -u)
+
 # --- doublures -------------------------------------------------------------
 # $FAKE_EXP : nom de l'export ; $FAKE_EXP_MOUNT : son montage (vide : non
 # monté) ; $FAKE_EXP_CONTENT : contenu vu par un montage en lecture seule
@@ -149,6 +153,27 @@ check "moins de 64 Mio libres : rien" eval '! formatted && [ ! -s "$C/calls" ]'
 
 run windows-seulement fstab "System Volume Information" 3000000
 check "export avec le seul dossier de Windows : agrandi" formatted
+
+# Agrandissement interrompu (L7) : marqueur posé avant sfdisk, retiré après
+# mkfs.exfat ; s'il reste, reprise au démarrage suivant, même sans marge et
+# sur un export illisible, mais jamais sur un export qui a reçu un fichier.
+printf '#!/bin/sh\necho "mkfs.exfat $*" >> "$FAKE_CALLS"\nexit 1\n' > "$BIN/mkfs.exfat"
+run interrompu fstab "" 3000000
+check "mkfs en échec : marqueur laissé" test -f "$DATA/state/export-growing"
+printf '#!/bin/sh\necho "mkfs.exfat $*" >> "$FAKE_CALLS"\n' > "$BIN/mkfs.exfat"
+run reprise-sans-marge fstab "" 1000
+check "reprise sans marge : reformaté" formatted
+check "reprise : journalisée" logged "interrompu au démarrage précédent"
+check "reprise faite : marqueur retiré" test ! -e "$DATA/state/export-growing"
+mkdir -p "$DATA/state"; : > "$DATA/state/export-growing"
+run reprise-illisible aucun echec 1000
+check "reprise sur un export illisible : reformaté" formatted
+mkdir -p "$DATA/state"; : > "$DATA/state/export-growing"
+run reprise-plein fstab "rapport.pdf" 1000
+check "reprise sur un export qui a reçu un fichier : jamais reformaté" eval '! formatted'
+check "marqueur retiré (plus de reprise)" test ! -e "$DATA/state/export-growing"
+run sans-marqueur fstab "" 1000
+check "sans marqueur ni marge : rien" eval '! formatted'
 
 # Clé de signature absente : créée par `secmet-release keygen`, lancé par
 # setpriv sous l'uid de l'opérateur, jamais par root (audit de sécurité du

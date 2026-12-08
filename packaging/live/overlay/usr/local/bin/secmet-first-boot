@@ -10,9 +10,23 @@
 #      clé. Conditions : la table GPT se termine bien avant la fin du disque
 #      (image plus petite que la clé) et la partition d'export est vide.
 # Sinon, rien n'est touché. Idempotent (tourne à chaque démarrage).
+# Agrandissement interrompu (coupure entre sfdisk et la fin de mkfs.exfat) :
+# un marqueur posé avant (state/export-growing, dossier de root de la
+# partition de données) le fait reprendre au démarrage suivant, même sans
+# marge restante ou sur un export illisible (formatage inachevé) ; jamais
+# sur un export lisible qui a reçu des fichiers entre-temps (audit de
+# logique du 2026-12-08, L7 : l'export restait petit pour toujours).
 set -u
 # SECMET_FIRST_BOOT_DATA : tests seulement (packaging/live/tests/first-boot.sh).
 DATA=${SECMET_FIRST_BOOT_DATA:-/media/secmet-data}
+. "${SECMET_LIB:-/usr/local/lib/secmet}/root-dir.sh"
+# growing : le marqueur existe-t-il ? set_growing / clear_growing.
+growing() { ( secmet_enter_root_dir "$DATA" state && [ -f ./export-growing ] ) 2>/dev/null; }
+set_growing() {
+    ( secmet_enter_root_dir "$DATA" state && : > ./export-growing ) 2>/dev/null \
+        || logger -t secmet-first-boot "marqueur d'agrandissement non posé (state)"
+}
+clear_growing() { ( secmet_enter_root_dir "$DATA" state && rm -f ./export-growing ) 2>/dev/null || true; }
 KEY="$DATA/config/attestation-key.hex"
 if mountpoint -q "$DATA" && [ ! -f "$KEY" ] && command -v secmet-release >/dev/null 2>&1; then
     # config/ est créé par root dans la racine de la partition (root 0755),
@@ -46,9 +60,15 @@ PARTNO=$(lsblk -no PARTN "$EXP" 2>/dev/null | head -1)
 DISK_SECTORS=$(blockdev --getsz "$DISK")
 END=$(sfdisk -l -o Device,End "$DISK" 2>/dev/null | awk -v d="$EXP" '$1==d {print $2}')
 [ -n "$END" ] || exit 0
-# Marge : moins de 64 Mio libres après l'export → rien à faire.
+# Marge : moins de 64 Mio libres après l'export → rien à faire, sauf
+# agrandissement interrompu à reprendre.
 GAP=$((DISK_SECTORS - END))
-[ "$GAP" -gt 131072 ] || exit 0
+RESUME=no
+if mountpoint -q "$DATA" && growing; then
+    RESUME=yes
+    logger -t secmet-first-boot "agrandissement de l'export interrompu au démarrage précédent : reprise"
+fi
+[ "$GAP" -gt 131072 ] || [ "$RESUME" = yes ] || exit 0
 # Partition d'export non vide, ou illisible → on ne touche à rien. Elle est
 # d'ordinaire déjà montée par fstab : on regarde dans ce montage. La remonter
 # en lecture seule à côté échouait (« sdb3: Can't mount, would change RO
@@ -59,21 +79,34 @@ LOOK=$(findmnt -rn -o TARGET --source "$EXP" 2>/dev/null | head -1)
 MNT=
 if [ -z "$LOOK" ]; then
     MNT=$(mktemp -d)
-    if ! mount -o ro "$EXP" "$MNT" 2>/dev/null; then
+    if mount -o ro "$EXP" "$MNT" 2>/dev/null; then
+        LOOK=$MNT
+    else
         rmdir "$MNT"
-        logger -t secmet-first-boot "export illisible ($EXP), pas d'agrandissement"
-        exit 0
+        MNT=
+        # Formatage inachevé : illisible, à refaire.
+        if [ "$RESUME" = no ]; then
+            logger -t secmet-first-boot "export illisible ($EXP), pas d'agrandissement"
+            exit 0
+        fi
     fi
-    LOOK=$MNT
 fi
-# Premier niveau seulement ; une erreur de lecture compte comme du contenu.
-TOP=$(find "$LOOK" -mindepth 1 -maxdepth 1 ! -name 'System Volume Information' 2>/dev/null) \
-    || TOP="(lecture impossible)"
+TOP=
+if [ -n "$LOOK" ]; then
+    # Premier niveau seulement ; une erreur de lecture compte comme du contenu.
+    TOP=$(find "$LOOK" -mindepth 1 -maxdepth 1 ! -name 'System Volume Information' 2>/dev/null) \
+        || TOP="(lecture impossible)"
+fi
 if [ -n "$MNT" ]; then
     umount "$MNT"
     rmdir "$MNT"
 fi
-[ -z "$TOP" ] || { logger -t secmet-first-boot "export non vide, pas d'agrandissement"; exit 0; }
+if [ -n "$TOP" ]; then
+    logger -t secmet-first-boot "export non vide, pas d'agrandissement"
+    clear_growing
+    exit 0
+fi
+set_growing
 logger -t secmet-first-boot "agrandissement de la partition d'export ($EXP) : $((GAP / 2048)) Mio libres"
 # En-tête GPT de secours replacé en fin de disque, puis partition étendue.
 # sfdisk -N ne change que la partition 3 : les attributs GPT des partitions
@@ -85,6 +118,7 @@ printf '%s\n' "start=$START, size=+" | sfdisk -q --force -N "$PARTNO" "$DISK" >/
     || { logger -t secmet-first-boot "sfdisk a échoué"; exit 0; }
 partprobe "$DISK" 2>/dev/null; sleep 2
 mkfs.exfat -q -L SECMET-EXP "$EXP" >/dev/null 2>&1 || { logger -t secmet-first-boot "mkfs.exfat a échoué"; exit 0; }
+clear_growing
 mount /media/secmet-export 2>/dev/null || true
 logger -t secmet-first-boot "partition d'export agrandie : $(lsblk -no SIZE "$EXP")"
 exit 0
