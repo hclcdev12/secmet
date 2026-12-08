@@ -1061,6 +1061,9 @@ struct ClosureReport {
     /// Poste : dossier choisi indisponible, livrables copiés dans le
     /// dossier par défaut.
     output_fallback: Option<String>,
+    /// Certificats signés par une autre clé que le manifeste (« fichier
+    /// (clé) ») : SecMet Regroupement refusera ce lot.
+    foreign_signers: Vec<String>,
 }
 
 /// Travail de clôture, hors du fil GTK. Rend le lot en cas d'échec pour
@@ -1072,9 +1075,13 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
         Option<PathBuf>,
         Option<String>,
         Option<String>,
+        Vec<String>,
     );
     let result = (|| -> Result<Done, String> {
         let dir = lot.certificates_dir();
+        let identity = certificate::signing_identity()?;
+        let signer = identity.public_key_hex();
+        let mut foreign: Vec<String> = Vec::new();
         let mut signed: Vec<SignedAttestation> = Vec::new();
         for r in lot.certificates() {
             let path = dir.join(&r.file);
@@ -1089,12 +1096,21 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
                     &[("file", &r.file)],
                 ));
             }
+            // Le manifeste est signé par la clé de ce poste : un certificat
+            // d'une autre clé (clé de signature remplacée en cours de lot)
+            // fera refuser le lot par SecMet Regroupement. La clôture n'est
+            // pas refusée (l'ancienne clé est perdue, ces certificats ne
+            // peuvent plus être signés à nouveau ; le lot reste un livrable
+            // à lui seul), mais l'opérateur est prévenu (audit de sécurité
+            // du 2026-12-07, L1 : rien ne le signalait).
+            if envelope.public_key != signer {
+                foreign.push(format!("{} ({})", r.file, envelope.key_id));
+            }
             signed.push(envelope);
         }
         if signed.is_empty() {
             return Err(tr("Aucun certificat dans ce lot : clôture impossible."));
         }
-        let identity = certificate::signing_identity()?;
         let lot_id = lot.id().to_string();
         // Une seule date de clôture : « Généré le » du PDF et manifeste.
         let closed_at = crate::clock::stamp();
@@ -1169,10 +1185,11 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
             exported_to,
             export_error,
             output_fallback,
+            foreign,
         ))
     })();
     match result {
-        Ok((pdf, manifest_path, exported_to, export_error, output_fallback)) => {
+        Ok((pdf, manifest_path, exported_to, export_error, output_fallback, foreign)) => {
             let old_dir = lot.dir().to_path_buf();
             match lot.archive(&paths::archive_dir()) {
                 Ok(archived) => {
@@ -1191,6 +1208,7 @@ fn close_lot_work(mut lot: Lot) -> Result<ClosureReport, Box<(Option<Lot>, Strin
                         exported_to,
                         export_error,
                         output_fallback,
+                        foreign_signers: foreign,
                     })
                 }
                 // Clôturé sur disque mais pas archivé : le lot est rechargé tel quel
@@ -1526,6 +1544,16 @@ fn run_closure(window: &ApplicationWindow, lot: Lot, after: Done) {
                 // Sur un poste, l'endroit où récupérer les livrables d'abord ;
                 // les chemins internes (archive cachée) ensuite.
                 let mut text = String::new();
+                if !report.foreign_signers.is_empty() {
+                    text.push_str(&trf(
+                        "⚠ Certificats signés par une autre clé que celle de ce poste (clé de \
+                         signature remplacée pendant le lot) :\n{list}\nLe lot est clôturé et \
+                         son certificat groupé reste valable seul, mais SecMet Regroupement le \
+                         refusera.",
+                        &[("list", &report.foreign_signers.join("\n"))],
+                    ));
+                    text.push_str("\n\n");
+                }
                 if let Some(note) = &report.output_fallback {
                     text.push_str(note);
                     text.push_str("\n\n");

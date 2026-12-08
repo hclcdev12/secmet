@@ -162,6 +162,11 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Deliverables copied: {path}",
         "Ergebnisdateien kopiert: {path}",
     ),
+    (
+        "⚠ Certificats signés par une autre clé que celle de ce poste (clé de signature remplacée pendant le lot) :\n{list}\nLe lot est clôturé et son certificat groupé reste valable seul, mais SecMet Regroupement le refusera.",
+        "⚠ Certificates signed by another key than this computer's (signing key replaced during the batch):\n{list}\nThe batch is closed and its grouped certificate remains valid on its own, but SecMet Regroupement will refuse it.",
+        "⚠ Mit einem anderen Schlüssel als dem dieses Rechners signierte Zertifikate (Signaturschlüssel während der Charge ersetzt):\n{list}\nDie Charge ist abgeschlossen und ihr Sammelzertifikat bleibt für sich gültig, aber SecMet Regroupement wird sie ablehnen.",
+    ),
     ("Lot illisible", "Unreadable batch", "Charge nicht lesbar"),
     (
         "Le lot {id} ne peut pas être repris : {error}. Son journal est abîmé ou a été modifié ; aucun effacement ne peut plus y être enregistré.\n\n« Mettre de côté » le range intact dans l'archive, pour examen, et permet d'ouvrir un nouveau lot.",
