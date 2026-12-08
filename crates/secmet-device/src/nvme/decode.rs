@@ -139,6 +139,21 @@ impl IdentifyNamespace {
     }
 }
 
+/// Nombre d'espaces de noms actifs, depuis la liste Identify CNS 02h
+/// (identifiants actifs, croissants, terminés par 0 ; 1024 au plus).
+pub fn active_namespace_count(data: &[u8]) -> Result<u32, DecodeError> {
+    require(data, IDENTIFY_SIZE, "NVMe Active Namespace ID list")
+        .map_err(|e| decode_err(e, "NVMe Active Namespace ID list"))?;
+    let mut count = 0u32;
+    for at in (0..IDENTIFY_SIZE).step_by(4) {
+        if le_u32(data, at) == 0 {
+            break;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// Décode Identify Namespace.
 pub fn identify_namespace(data: &[u8]) -> Result<IdentifyNamespace, DecodeError> {
     require(data, IDENTIFY_SIZE, "NVMe Identify Namespace")
@@ -306,6 +321,19 @@ pub fn sanitize_log(data: &[u8]) -> Result<SanitizeLog, DecodeError> {
 pub(crate) mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     use super::*;
+
+    #[test]
+    fn active_namespaces_are_counted_up_to_the_first_zero() {
+        let mut list = vec![0u8; IDENTIFY_SIZE];
+        assert_eq!(active_namespace_count(&list).unwrap(), 0);
+        list[0..4].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(active_namespace_count(&list).unwrap(), 1);
+        list[4..8].copy_from_slice(&3u32.to_le_bytes());
+        assert_eq!(active_namespace_count(&list).unwrap(), 2);
+        let full: Vec<u8> = (1..=1024u32).flat_map(u32::to_le_bytes).collect();
+        assert_eq!(active_namespace_count(&full).unwrap(), 1024);
+        assert!(active_namespace_count(&list[..100]).is_err());
+    }
 
     fn put(buffer: &mut [u8], at: usize, bytes: &[u8]) {
         buffer[at..at + bytes.len()].copy_from_slice(bytes);

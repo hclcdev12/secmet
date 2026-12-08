@@ -55,7 +55,8 @@ pub struct AdminCommand {
     pub timeout_ms: u32,
 }
 
-/// Identify avec un CNS donné (00h namespace, 01h contrôleur), 4096 octets.
+/// Identify avec un CNS donné (00h namespace, 01h contrôleur, 02h liste des
+/// espaces de noms actifs), 4096 octets.
 pub fn identify(cns: u8, nsid: u32) -> AdminCommand {
     AdminCommand {
         opcode: OP_IDENTIFY,
@@ -215,6 +216,13 @@ impl<'a> NvmeDevice<'a> {
     pub fn identify_namespace(&self) -> Result<IdentifyNamespace> {
         Ok(decode::identify_namespace(
             &self.run(identify(0x00, self.nsid))?,
+        )?)
+    }
+
+    /// Nombre d'espaces de noms actifs (Identify CNS 02h, NVMe 1.1+).
+    pub fn active_namespace_count(&self) -> Result<u32> {
+        Ok(decode::active_namespace_count(
+            &self.run(identify(0x02, 0))?,
         )?)
     }
 

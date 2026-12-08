@@ -319,11 +319,14 @@ fn inspect_nvme(
         });
     // La page SMART / Health est obligatoire (NVMe 1.0+).
     let health = nvme.health()?;
+    // Liste des actifs absente (NVMe 1.0) : NN, par prudence.
+    let active = nvme.active_namespace_count().ok();
     caps.nvme = Some(from_device::nvme_caps(
         &controller,
         &namespace,
         &sanitize,
         &health,
+        active,
     ));
     caps.health = from_device::nvme_health(&health);
     caps.media = MediaType::Ssd;

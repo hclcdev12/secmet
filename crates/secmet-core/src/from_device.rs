@@ -99,12 +99,19 @@ pub fn ata_caps(
 }
 
 /// Capacités NVMe depuis Identify Controller, Identify Namespace, le journal
-/// sanitize et la page de santé.
+/// sanitize, la page de santé et le nombre d'espaces de noms actifs
+/// (Identify CNS 02h ; `None` si le contrôleur ne le donne pas).
+///
+/// Plusieurs espaces de noms : d'après les actifs. NN (Identify Controller)
+/// n'est que l'identifiant maximal possible, 32 ou 128 sur bien des disques
+/// à un seul espace (audit de logique du 2026-12-08, M5) ; il ne sert que si
+/// la liste des actifs manque, par prudence.
 pub fn nvme_caps(
     controller: &IdentifyController,
     namespace: &IdentifyNamespace,
     sanitize: &SanitizeLog,
     health: &HealthLog,
+    active_namespaces: Option<u32>,
 ) -> NvmeCaps {
     let _ = namespace;
     NvmeCaps {
@@ -114,7 +121,7 @@ pub fn nvme_caps(
         format_supported: controller.format.supported,
         format_crypto_erase: controller.format.crypto_erase,
         format_erases_all_namespaces: controller.format.erase_all_namespaces,
-        multiple_namespaces: controller.namespace_count > 1,
+        multiple_namespaces: active_namespaces.unwrap_or(controller.namespace_count) > 1,
         sanitize_state: sanitize.state.into(),
         read_only: health.read_only(),
     }
