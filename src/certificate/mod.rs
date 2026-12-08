@@ -21,7 +21,6 @@ pub use pdf::{open_folder, open_pdf};
 use crate::app_identity::{CERT_ID_PREFIX, PKG_NAME};
 use crate::disk::Disk;
 use crate::helper_client::{self, HostInfo, JobReport, Outcome};
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -243,12 +242,11 @@ pub(crate) fn software_line() -> String {
 
 pub(crate) fn new_certificate_id() -> String {
     let date = crate::clock::now().format("%Y%m%d");
-    let suffix: String = rand::thread_rng()
-        .sample_iter(&rand::distributions::Alphanumeric)
-        .take(4)
-        .map(char::from)
-        .collect();
-    format!("{CERT_ID_PREFIX}-{}-{}", date, suffix.to_uppercase())
+    format!(
+        "{CERT_ID_PREFIX}-{}-{}",
+        date,
+        crate::lot::random_id_suffix()
+    )
 }
 
 /// Numéro du certificat d'un disque : session et nœud, plus le passage à

@@ -32,7 +32,7 @@ pub const JOURNAL_FILE: &str = "journal.ndjson";
 pub const CERTIFICATES_DIR: &str = "certificates";
 /// Journaux de session des machines du lot.
 pub const SESSIONS_DIR: &str = "sessions";
-/// Préfixe des identifiants de lot (`L-AAAAMMJJ-XXXX`).
+/// Préfixe des identifiants de lot (`L-AAAAMMJJ-XXXXXXXX`).
 pub const LOT_ID_PREFIX: &str = "L";
 /// Version du schéma de `lot.json` et du journal.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -469,7 +469,7 @@ pub struct MachineEntry {
 pub struct LotState {
     /// Version du schéma.
     pub version: u32,
-    /// `L-AAAAMMJJ-XXXX`.
+    /// `L-AAAAMMJJ-XXXXXXXX`.
     pub id: String,
     /// Opérateur ayant ouvert le lot.
     pub operator: String,
@@ -619,7 +619,8 @@ fn now_stamp() -> String {
     crate::clock::stamp()
 }
 
-/// Identifiant de la forme `L-AAAAMMJJ-XXXX` (chiffres, majuscules) :
+/// Identifiant de la forme `L-AAAAMMJJ-XXXXXXXX` (`XXXX` jusqu'à la 0.6.7 ;
+/// chiffres, majuscules) :
 /// celle de [`new_lot_id`].
 pub fn is_valid_lot_id(id: &str) -> bool {
     let Some(rest) = id
@@ -633,7 +634,8 @@ pub fn is_valid_lot_id(id: &str) -> bool {
     };
     date.len() == 8
         && date.bytes().all(|b| b.is_ascii_digit())
-        && suffix.len() == 4
+        // 4 caractères jusqu'à la 0.6.7, 8 depuis (audit de sécurité M4).
+        && matches!(suffix.len(), 4 | ID_SUFFIX_LEN)
         && suffix
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
@@ -667,17 +669,28 @@ fn check_paths(state: &LotState, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Nouvel identifiant `L-AAAAMMJJ-XXXX`.
+/// Longueur du suffixe aléatoire des identifiants de lot et de certificat
+/// (majuscules et chiffres, environ 41 bits). 4 jusqu'à la 0.6.7 : une
+/// chance sur trois d'une collision pour 1 000 sessions d'un même jour
+/// (audit de sécurité du 2026-12-07, M4).
+pub const ID_SUFFIX_LEN: usize = 8;
+
+/// Suffixe aléatoire de [`ID_SUFFIX_LEN`] majuscules et chiffres, tirés
+/// uniformément.
+pub fn random_id_suffix() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let mut rng = rand::thread_rng();
+    (0..ID_SUFFIX_LEN)
+        .map(|_| char::from(ALPHABET[rng.gen_range(0..ALPHABET.len())]))
+        .collect()
+}
+
+/// Nouvel identifiant `L-AAAAMMJJ-XXXXXXXX`.
 pub fn new_lot_id() -> String {
-    let suffix: String = rand::thread_rng()
-        .sample_iter(&rand::distributions::Alphanumeric)
-        .take(4)
-        .map(char::from)
-        .collect();
     format!(
         "{LOT_ID_PREFIX}-{}-{}",
         crate::clock::now().format("%Y%m%d"),
-        suffix.to_uppercase()
+        random_id_suffix()
     )
 }
 
@@ -1664,9 +1677,15 @@ mod tests {
     #[test]
     fn lot_json_fields_used_as_paths_are_checked_on_load() {
         assert!(is_valid_lot_id("L-20261204-7QX2"));
+        assert!(is_valid_lot_id("L-20261204-7QX2AB9Z"));
         assert!(is_valid_lot_id(&new_lot_id()));
+        assert_eq!(new_lot_id().len(), "L-20261204-".len() + ID_SUFFIX_LEN);
+        assert!(random_id_suffix()
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()));
         for bad in [
             "",
+            "L-20261204-ABCDE",
             "L-2026120-ABCD",
             "L-20261204-abcd",
             "L-20261204-AB/C",

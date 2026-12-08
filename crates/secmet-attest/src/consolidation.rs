@@ -601,11 +601,15 @@ pub fn build(mut lots: Vec<SourceLot>, trusted: &[String]) -> Result<Grouping, S
             .then_with(|| a.lot_id().cmp(b.lot_id()))
     });
 
-    // Un certificat ne peut figurer que dans un lot.
-    let mut seen: HashMap<&str, &str> = HashMap::new();
+    // Un certificat ne peut figurer que dans un lot. Un certificat, c'est
+    // son numéro sous la clé qui l'a signé : deux clés peuvent tirer le même
+    // numéro (audit de sécurité du 2026-12-07, M4 : la collision bloquait
+    // tout le regroupement, sans contournement).
+    let mut seen: HashMap<(&str, &str), &str> = HashMap::new();
     for lot in &lots {
         for c in &lot.certificates {
-            if let Some(other) = seen.insert(&c.payload.certificate_id, lot.lot_id()) {
+            let key = (c.public_key.as_str(), c.payload.certificate_id.as_str());
+            if let Some(other) = seen.insert(key, lot.lot_id()) {
                 return Err(format!(
                     "certificat {} présent dans deux lots ({other} et {})",
                     c.payload.certificate_id,
@@ -1191,6 +1195,19 @@ pub(crate) mod tests {
         reference: &str,
         disks: &[(&str, bool, &str)],
     ) -> PathBuf {
+        write_lot_tagged(root, seed, lot_id, reference, disks, lot_id)
+    }
+
+    /// [`write_lot`], numéros de certificat formés sur `tag` au lieu de
+    /// l'identifiant du lot (deux clés qui tirent les mêmes numéros).
+    pub fn write_lot_tagged(
+        root: &Path,
+        seed: u8,
+        lot_id: &str,
+        reference: &str,
+        disks: &[(&str, bool, &str)],
+        tag: &str,
+    ) -> PathBuf {
         let identity = SigningIdentity::from_seed(&[seed; 32]);
         let dir = root.join(lot_id);
         // Rangé comme la clôture de SecMet : groupe/, certificats/, preuves/.
@@ -1202,8 +1219,8 @@ pub(crate) mod tests {
         let mut signed = Vec::new();
         for (i, (serial, ok, finished)) in disks.iter().enumerate() {
             let mut a = sample();
-            a.certificate_id = format!("SEC-{lot_id}-{i}-sda");
-            a.session_id = format!("SEC-{lot_id}-{i}");
+            a.certificate_id = format!("SEC-{tag}-{i}-sda");
+            a.session_id = format!("SEC-{tag}-{i}");
             a.disk.serial = (*serial).into();
             a.bench.serial = format!("PC-{serial}");
             a.erasure.finished_at = Some((*finished).into());
@@ -1742,6 +1759,33 @@ pub(crate) mod tests {
             build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust())
                 .unwrap_err()
                 .contains("contenus différents")
+        );
+    }
+
+    /// Même numéro de certificat tiré par deux clés : deux certificats
+    /// distincts, regroupés (M4) ; le même certificat dans deux lots d'une
+    /// même clé reste refusé.
+    #[test]
+    fn the_same_certificate_number_under_two_keys_is_not_a_duplicate() {
+        let tmp = tempfile::tempdir().unwrap();
+        let disks = [("S1", true, "2026-11-26 10:00:00")];
+        let a = write_lot_tagged(tmp.path(), 1, "L-A", "M", &disks, "X");
+        let b = write_lot_tagged(
+            tmp.path(),
+            2,
+            "L-B",
+            "M",
+            &[("S2", true, "2026-11-26 11:00:00")],
+            "X",
+        );
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust()).unwrap();
+        assert_eq!(g.lots.len(), 2);
+
+        let c = write_lot_tagged(tmp.path(), 1, "L-C", "M", &disks, "X");
+        assert!(
+            build(vec![load_lot(&a).unwrap(), load_lot(&c).unwrap()], &trust())
+                .unwrap_err()
+                .contains("présent dans deux lots")
         );
     }
 

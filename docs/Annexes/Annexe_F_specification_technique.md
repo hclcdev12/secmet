@@ -444,7 +444,7 @@ Badges affichés : `INACTIF`, `ANALYSE…` (identification en cours), `EN ATTENT
 
 ```
 ~/.secmet_logs/
-├── sessions/<SEC-AAAAMMJJ-XXXX>/
+├── sessions/<SEC-AAAAMMJJ-XXXXXXXX>/
 │   ├── journal.log                 # synthèse de session (fr)
 │   ├── <disque>.log                # rapport d'étapes, validation, TestDisk
 ├── session_report_<date>.json      # rapport structuré
