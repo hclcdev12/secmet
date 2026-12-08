@@ -51,6 +51,29 @@ fn usage() -> i32 {
     2
 }
 
+/// `name` porte-t-il la version `version` en entier ? « 0.6.1 » ne se
+/// trouve pas dans « secmet_0.6.10_amd64.deb » ni dans « 10.6.1 » (audit de
+/// sécurité du 2026-12-07, L14 : comparaison par sous-chaîne).
+fn names_version(name: &str, version: &str) -> bool {
+    if version.is_empty() {
+        return false;
+    }
+    let digit_or_dot = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit() || c == '.');
+    name.match_indices(version).any(|(at, _)| {
+        let before = name[..at].chars().next_back();
+        let mut after = name[at + version.len()..].chars();
+        let next = after.next();
+        // Après la version : rien, un séparateur, ou un point suivi d'autre
+        // chose qu'un chiffre (« .deb », « .exe »).
+        let ends = match next {
+            None => true,
+            Some('.') => !after.next().is_some_and(|c| c.is_ascii_digit()),
+            Some(c) => !c.is_ascii_digit(),
+        };
+        !digit_or_dot(before) && ends
+    })
+}
+
 fn fail(message: impl std::fmt::Display) -> i32 {
     eprintln!("erreur : {message}");
     1
@@ -338,7 +361,7 @@ fn verify(args: &[String]) -> i32 {
         Err(e) => return fail(format!("{} : {e}", release::LATEST_FILE)),
     };
     let version = &latest.payload.version;
-    if !entries.iter().any(|e| e.name.contains(version.as_str())) {
+    if !entries.iter().any(|e| names_version(&e.name, version)) {
         return fail(format!(
             "{} annonce la version {version}, absente des fichiers",
             release::LATEST_FILE
@@ -480,6 +503,30 @@ fn verify_system(args: &[String]) -> i32 {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_version_is_matched_whole() {
+        for name in [
+            "secmet_0.6.1.ubuntu24.04_amd64.deb",
+            "secmet_0.6.1~ubuntu24.04_amd64.deb",
+            "secmet-0.6.1-1.fc42.x86_64.rpm",
+            "SecMet_0.6.1_x86_64.AppImage",
+            "secmet-key-writer-0.6.1.exe",
+            "0.6.1",
+        ] {
+            assert!(names_version(name, "0.6.1"), "{name}");
+        }
+        for name in [
+            "secmet_0.6.10_amd64.deb",
+            "secmet-0.6.10-1.fc42.x86_64.rpm",
+            "secmet_10.6.1_amd64.deb",
+            "secmet_0.6.1.2_amd64.deb",
+            "SHA256SUMS",
+        ] {
+            assert!(!names_version(name, "0.6.1"), "{name}");
+        }
+        assert!(!names_version("x", ""));
+    }
 
     #[test]
     fn publishable_names() {

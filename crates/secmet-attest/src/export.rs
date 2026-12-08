@@ -3,7 +3,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-
 use crate::lang::Lang;
 use crate::model::Attestation;
 use crate::pdf::{self, RenderedCertificate};
