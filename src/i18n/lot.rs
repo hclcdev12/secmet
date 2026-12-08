@@ -169,9 +169,9 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
     ),
     ("Lot illisible", "Unreadable batch", "Charge nicht lesbar"),
     (
-        "Le lot {id} ne peut pas être repris : {error}. Son journal est abîmé ou a été modifié ; aucun effacement ne peut plus y être enregistré.\n\n« Mettre de côté » le range intact dans l'archive, pour examen, et permet d'ouvrir un nouveau lot.",
-        "Batch {id} cannot be resumed: {error}. Its journal is damaged or was modified; no erasure can be recorded in it any more.\n\n\"Set aside\" stores it untouched in the archive, for examination, and lets you open a new batch.",
-        "Charge {id} kann nicht fortgesetzt werden: {error}. Ihr Journal ist beschädigt oder wurde verändert; es kann keine Löschung mehr darin erfasst werden.\n\n„Beiseitelegen“ legt sie unverändert im Archiv ab, zur Prüfung, und ermöglicht das Eröffnen einer neuen Charge.",
+        "Le lot {id} ne peut pas être repris : {error}. Son journal ou son état (lot.json) est abîmé ou a été modifié ; aucun effacement ne peut plus y être enregistré.\n\n« Mettre de côté » le range intact dans l'archive, pour examen, et permet d'ouvrir un nouveau lot.",
+        "Batch {id} cannot be resumed: {error}. Its journal or its state (lot.json) is damaged or was modified; no erasure can be recorded in it any more.\n\n\"Set aside\" stores it untouched in the archive, for examination, and lets you open a new batch.",
+        "Charge {id} kann nicht fortgesetzt werden: {error}. Ihr Journal oder ihr Zustand (lot.json) ist beschädigt oder wurde verändert; es kann keine Löschung mehr darin erfasst werden.\n\n„Beiseitelegen“ legt sie unverändert im Archiv ab, zur Prüfung, und ermöglicht das Eröffnen einer neuen Charge.",
     ),
     ("Mettre de côté", "Set aside", "Beiseitelegen"),
     (

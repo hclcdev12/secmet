@@ -87,6 +87,11 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Version {version} installiert. Starten Sie SecMet neu, um sie zu verwenden.",
     ),
     (
+        "Pas rangée sur la clé ({error}) : elle ne servira que pour cette session, l'image reprendra au prochain démarrage.",
+        "Not stored on the key ({error}): it will only be used for this session; the image version returns at the next start.",
+        "Nicht auf dem Stick abgelegt ({error}): Sie gilt nur für diese Sitzung, beim nächsten Start wird wieder die Version des Images verwendet.",
+    ),
+    (
         "Mise à jour impossible : {error}",
         "Update failed: {error}",
         "Aktualisierung fehlgeschlagen: {error}",

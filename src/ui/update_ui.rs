@@ -56,14 +56,14 @@ pub(super) fn start_background() {
     let due =
         |state: &UpdateState| settings::load().check_updates && state.is_due(chrono::Utc::now());
     if due(&update::load_state()) {
-        run_check(|_| {});
+        run_check_with(true, |_| {});
     }
     if TIMER_STARTED.with(|started| started.replace(true)) {
         return;
     }
     glib::timeout_add_seconds_local(3600, move || {
         if due(&update::load_state()) {
-            run_check(|_| {});
+            run_check_with(true, |_| {});
         }
         glib::ControlFlow::Continue
     });
@@ -72,9 +72,15 @@ pub(super) fn start_background() {
 /// Lance une vérification sur un fil dédié ; `on_done` reçoit l'état sur le
 /// fil GTK, après mise à jour de la pastille.
 pub(super) fn run_check(on_done: impl FnOnce(UpdateState) + 'static) {
+    run_check_with(false, on_done);
+}
+
+/// [`run_check`] ; `automatic` : vérification de fond (hors ligne : rien
+/// d'enregistré).
+fn run_check_with(automatic: bool, on_done: impl FnOnce(UpdateState) + 'static) {
     let (tx, rx) = mpsc::channel::<UpdateState>();
     std::thread::spawn(move || {
-        let _ = tx.send(update::check_now());
+        let _ = tx.send(update::check_now(automatic));
     });
     let mut on_done = Some(on_done);
     glib::timeout_add_local(Duration::from_millis(200), move || {

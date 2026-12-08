@@ -314,22 +314,22 @@ for i in 1 2 3; do
     run
     check "essai $i : 0.3.10 déployée" "0.3.10" "$(deployed)"
 done
-check "compteur à 3" "3" "$(cut -d' ' -f1 "$T/data/app-state/0.3.10.tries")"
+check "compteur à 3" "3" "$(cut -d' ' -f1 "$T/data/state/0.3.10.tries")"
 : > "$FAKE_DEPLOYED"
 run
 check "4e démarrage : repli sur 0.3.9" "0.3.9" "$(deployed)"
 has "journal : écartée" "version 0.3.10 : déployée 3 fois sans que SecMet démarre, écartée"
-check "0.3.9 (démarrée) sans compteur" "non" "$([ -e "$T/data/app-state/0.3.9.tries" ] && echo oui || echo non)"
+check "0.3.9 (démarrée) sans compteur" "non" "$([ -e "$T/data/state/0.3.9.tries" ] && echo oui || echo non)"
 
 echo "# version écartée réinstallée depuis SecMet (paquet plus récent) : de nouveau essayée"
 touch -d '2030-01-01' "$T/data/app/0.3.10/secmet_0.3.10.ubuntu24.04_amd64.deb"
 : > "$FAKE_DEPLOYED"
 run
 check "0.3.10 déployée" "0.3.10" "$(deployed)"
-check "compteur repart à 1" "1" "$(cut -d' ' -f1 "$T/data/app-state/0.3.10.tries")"
+check "compteur repart à 1" "1" "$(cut -d' ' -f1 "$T/data/state/0.3.10.tries")"
 
 echo "# version qui a démarré une fois : jamais écartée"
-printf '9 %s\n' "$(stat -c %Y "$T/data/app/0.3.10/secmet_0.3.10.ubuntu24.04_amd64.deb")" > "$T/data/app-state/0.3.10.tries"
+printf '9 %s\n' "$(stat -c %Y "$T/data/app/0.3.10/secmet_0.3.10.ubuntu24.04_amd64.deb")" > "$T/data/state/0.3.10.tries"
 touch "$T/data/app/0.3.10/started"
 : > "$FAKE_DEPLOYED"
 run
@@ -337,8 +337,8 @@ check "0.3.10 déployée malgré le compteur" "0.3.10" "$(deployed)"
 
 echo "# compteur illisible (texte quelconque) : compté zéro"
 setup 0.3.8 0.3.10
-mkdir -p "$T/data/app-state"
-echo "abc" > "$T/data/app-state/0.3.10.tries"
+mkdir -p "$T/data/state"
+echo "abc" > "$T/data/state/0.3.10.tries"
 run
 check "0.3.10 déployée" "0.3.10" "$(deployed)"
 

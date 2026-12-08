@@ -830,6 +830,39 @@ impl Lot {
         Ok(open.pop())
     }
 
+    /// Dossiers de `root` dont le `lot.json` ne se charge pas et ne se dit
+    /// pas clôturé ni abandonné, avec l'erreur. `find_open` les ignore, mais
+    /// au démarrage de la clé `secmet-app-update` les compte comme ouverts
+    /// sous une version inconnue et ne déploie plus rien (audit de logique
+    /// du 2026-12-08, L7) : l'opérateur doit les voir, et pouvoir les
+    /// mettre de côté.
+    pub fn unreadable_open(root: &Path) -> Vec<(PathBuf, String)> {
+        let Ok(entries) = fs::read_dir(root) else {
+            return Vec::new();
+        };
+        let mut found: Vec<(PathBuf, String)> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|dir| {
+                let file = dir.join(LOT_FILE);
+                file.is_file() || file.is_symlink()
+            })
+            .filter_map(|dir| {
+                let error = Lot::load(&dir).err()?;
+                let status = fs::read_to_string(dir.join(LOT_FILE))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                    .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(str::to_string));
+                match status.as_deref() {
+                    Some("closed" | "abandoned") => None,
+                    _ => Some((dir, error)),
+                }
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
     /// Identifiant.
     pub fn id(&self) -> &str {
         &self.state.id
@@ -2022,6 +2055,28 @@ mod tests {
         let mut ahead = Lot::load(lot.dir()).unwrap();
         ahead.state.journal_seq = Some(9);
         assert!(ahead.recover().unwrap_err().contains("s'arrête à 2"));
+    }
+
+    /// lot.json illisible : signalé tant qu'il ne se dit pas clôturé.
+    #[test]
+    fn unreadable_lots_are_reported_unless_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lots = tmp.path();
+        let good = Lot::open(lots, "Jean", "", "secmet", LotScope::Machines).unwrap();
+        for (name, text) in [
+            ("L-20261208-BAD1", "{"),
+            ("L-20261208-BAD2", r#"{"status": "open", "id": 3}"#),
+            ("L-20261208-OLD1", r#"{"status": "closed", "id": 3}"#),
+        ] {
+            fs::create_dir(lots.join(name)).unwrap();
+            fs::write(lots.join(name).join(LOT_FILE), text).unwrap();
+        }
+        let found: Vec<String> = Lot::unreadable_open(lots)
+            .into_iter()
+            .map(|(dir, _)| dir.file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        assert_eq!(found, ["L-20261208-BAD1", "L-20261208-BAD2"]);
+        assert_eq!(Lot::find_open(lots).unwrap().unwrap().id(), good.id());
     }
 
     /// Lot impossible à reprendre : mis de côté intact, plus repris ni

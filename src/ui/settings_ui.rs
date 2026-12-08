@@ -941,11 +941,15 @@ pub(super) fn show_settings_dialog(parent: &ApplicationWindow, operations_active
                 "Téléchargement de la version {version}…",
                 &[("version", &latest.version)],
             ));
-            let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+            // Ok : note éventuelle (installée, mais pas rangée sur la clé).
+            let (tx, rx) = std::sync::mpsc::channel::<Result<Option<String>, String>>();
             let version = latest.version.clone();
             std::thread::spawn(move || {
-                let outcome = crate::update_install::download_and_verify(&latest, kind)
-                    .and_then(|path| crate::update_install::install(&path));
+                let outcome =
+                    crate::update_install::download_and_verify(&latest, kind).and_then(|path| {
+                        crate::update_install::install(&path)?;
+                        Ok(crate::update_install::keep_on_key(&path, &latest.version).err())
+                    });
                 let _ = tx.send(outcome);
             });
             let btn = btn.clone();
@@ -967,14 +971,23 @@ pub(super) fn show_settings_dialog(parent: &ApplicationWindow, operations_active
                 check_btn.set_sensitive(true);
                 btn.set_sensitive(true);
                 match outcome {
-                    Ok(_) => {
+                    Ok(not_kept) => {
                         // L'ancien binaire tourne encore : plus d'installation
                         // ni d'ouverture de lot avant la relance.
                         busy::set_restart_pending();
-                        status.set_text(&trf(
+                        let mut text = trf(
                             "Version {version} installée. Relancez SecMet pour l'utiliser.",
                             &[("version", &version)],
-                        ));
+                        );
+                        if let Some(e) = not_kept {
+                            text.push('\n');
+                            text.push_str(&trf(
+                                "Pas rangée sur la clé ({error}) : elle ne servira que pour cette \
+                                 session, l'image reprendra au prochain démarrage.",
+                                &[("error", &e)],
+                            ));
+                        }
+                        status.set_text(&text);
                     }
                     Err(e) => {
                         status.set_text(&trf("Mise à jour impossible : {error}", &[("error", &e)]));

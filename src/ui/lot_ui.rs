@@ -445,6 +445,16 @@ pub(super) fn startup(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
 }
 
 fn startup_lot(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
+    // Lot dont lot.json ne se charge plus : même issue qu'un lot qu'on ne
+    // peut pas reprendre (mis de côté, ou effacements bloqués).
+    if let Some((dir, error)) = Lot::unreadable_open(&paths::lots_dir()).into_iter().next() {
+        let id = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        show_unrecoverable_dialog(window, dir, &id, &error, on_done);
+        return;
+    }
     match Lot::find_open(&paths::lots_dir()) {
         Err(e) => {
             show_error_dialog(window, &tr("Lot"), &e);
@@ -558,8 +568,8 @@ fn show_unrecoverable_dialog(
 ) {
     let (dialog, content, buttons) = dialog_frame(window, &tr("Lot illisible"));
     content.append(&note(&trf(
-        "Le lot {id} ne peut pas être repris : {error}. Son journal est abîmé ou a été \
-         modifié ; aucun effacement ne peut plus y être enregistré.\n\n« Mettre de côté » le \
+        "Le lot {id} ne peut pas être repris : {error}. Son journal ou son état \
+         (lot.json) est abîmé ou a été modifié ; aucun effacement ne peut plus y être enregistré.\n\n« Mettre de côté » le \
          range intact dans l'archive, pour examen, et permet d'ouvrir un nouveau lot.",
         &[("id", id), ("error", error)],
     )));
@@ -597,7 +607,9 @@ fn show_unrecoverable_dialog(
                             &[("id", &id), ("path", &path.display().to_string())],
                         ),
                     );
-                    show_open_dialog(&window, f);
+                    // Autre lot illisible, lot ouvert valable, ou nouveau
+                    // lot : la reprise recommence.
+                    startup_lot(&window, f);
                 }
                 Err(e) => {
                     block(blocked.clone());

@@ -385,13 +385,27 @@ pub fn download_and_verify(latest: &LatestRelease, kind: PackageKind) -> Result<
     // Preuves déposées à côté du paquet : le helper les revérifie en root.
     fs::write(dir.join(release::SUMS_FILE), &sums_text).map_err(|e| e.to_string())?;
     fs::write(dir.join(release::SUMS_SIGNATURE_FILE), &sig_text).map_err(|e| e.to_string())?;
-    // Clé live : le paquet vérifié et les fichiers signés sont conservés
-    // sur la partition de données ; le service secmet-app-update les
-    // revérifie et installe la version au démarrage suivant (Annexe N §N.6).
-    if let Some(store) = crate::paths::app_store_dir() {
-        store_for_key(&store, &latest.version, &path, &sums_text, &sig_text)?;
-    }
     Ok(path)
+}
+
+/// Clé live, après une installation réussie : le paquet vérifié et ses
+/// fichiers signés (déposés à côté par [`download_and_verify`]) sont
+/// conservés sur la partition de données ; `secmet-app-update` les
+/// revérifie et déploie la version aux démarrages suivants (Annexe N §N.6).
+/// Rangé seulement après l'installation : une demande de mot de passe
+/// annulée ne fait plus déployer la version au démarrage suivant (audit de
+/// logique du 2026-12-08, L7). Hors de la clé : rien.
+pub fn keep_on_key(path: &Path, version: &str) -> Result<(), String> {
+    let Some(store) = crate::paths::app_store_dir() else {
+        return Ok(());
+    };
+    let dir = path
+        .parent()
+        .ok_or_else(|| "dossier du paquet introuvable".to_string())?;
+    let read = |name: &str| fs::read_to_string(dir.join(name)).map_err(|e| format!("{name} : {e}"));
+    let sums_text = read(release::SUMS_FILE)?;
+    let sig_text = read(release::SUMS_SIGNATURE_FILE)?;
+    store_for_key(&store, version, path, &sums_text, &sig_text)
 }
 
 /// Marqueur de démarrage réussi de la version en cours, sur la clé :

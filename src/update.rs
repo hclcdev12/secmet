@@ -65,6 +65,12 @@ pub struct UpdateState {
     /// Nouvelle adresse du canal annoncée (signée) par `latest.json`.
     #[serde(default)]
     pub moved_to: Option<String>,
+    /// Dernier `latest.json` valide qui annonçait un déménagement du canal :
+    /// le nouveau canal ne le répète pas, et sans lui la vérification
+    /// suivante revenait à l'ancienne adresse (audit de logique du
+    /// 2026-12-08, L7). Revérifié à chaque lecture, comme `latest`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<SignedLatest>,
 }
 
 impl UpdateState {
@@ -135,13 +141,19 @@ pub fn load_state() -> UpdateState {
 /// déménagement du canal est celle de ce `latest.json` vérifié, jamais une
 /// valeur du fichier.
 fn verified_state(mut state: UpdateState, trusted: &[String]) -> UpdateState {
-    state.latest = state.latest.filter(|signed| {
+    let valid = |signed: &SignedLatest| {
         release::verify_latest(signed, trusted).is_ok_and(|verified| verified.trusted)
-    });
-    state.moved_to = state
-        .latest
-        .as_ref()
-        .and_then(|signed| signed.payload.moved_to.clone());
+    };
+    state.latest = state.latest.filter(valid);
+    state.moved = state
+        .moved
+        .filter(|signed| valid(signed) && signed.payload.moved_to.is_some());
+    // Déménagement annoncé par le dernier latest.json, sinon par celui qui
+    // l'a annoncé auparavant.
+    state.moved_to = [&state.latest, &state.moved]
+        .into_iter()
+        .flatten()
+        .find_map(|signed| signed.payload.moved_to.clone());
     state
 }
 
@@ -220,33 +232,81 @@ pub fn http_error(e: ureq::Error) -> String {
     }
 }
 
+/// Pas de réseau (nom non résolu, connexion impossible) : une vérification
+/// automatique ne laisse alors aucune trace (§N.9 : poste hors ligne).
+fn is_offline(e: &ureq::Error) -> bool {
+    matches!(
+        e,
+        ureq::Error::Transport(t)
+            if matches!(t.kind(), ureq::ErrorKind::Dns | ureq::ErrorKind::ConnectionFailed)
+    )
+}
+
+/// Échec d'une vérification.
+enum FetchError {
+    /// Poste hors ligne.
+    Offline(String),
+    /// Toute autre erreur (HTTP, `latest.json` refusé…).
+    Other(String),
+}
+
+impl FetchError {
+    fn text(self) -> String {
+        match self {
+            Self::Offline(text) | Self::Other(text) => text,
+        }
+    }
+}
+
 pub fn fetch(url: &str) -> Result<SignedLatest, String> {
+    fetch_detailed(url).map_err(FetchError::text)
+}
+
+fn fetch_detailed(url: &str) -> Result<SignedLatest, FetchError> {
     let response = agent(TIMEOUT)
         .get(url)
         .set("User-Agent", &format!("secmet/{INSTALLED_VERSION}"))
         .call()
-        .map_err(http_error)?;
+        .map_err(|e| {
+            if is_offline(&e) {
+                FetchError::Offline(http_error(e))
+            } else {
+                FetchError::Other(http_error(e))
+            }
+        })?;
     let mut text = String::new();
     response
         .into_reader()
         .take(MAX_BODY)
         .read_to_string(&mut text)
-        .map_err(|e| e.to_string())?;
-    parse_and_verify(&text)
+        .map_err(|e| FetchError::Other(e.to_string()))?;
+    parse_and_verify(&text).map_err(FetchError::Other)
 }
 
 /// Vérification complète : télécharge, vérifie, met à jour et enregistre
 /// l'état. Toujours un état (jamais de panique ni de blocage long).
-pub fn check_now() -> UpdateState {
+///
+/// `automatic` : vérification de fond. Poste hors ligne : rien n'est
+/// enregistré, ni date ni erreur (§N.9 ; jusqu'à la 0.6.7, « Vérification
+/// impossible » et une nouvelle date s'affichaient, audit de logique du
+/// 2026-12-08, L7). « Vérifier maintenant » montre toujours l'erreur.
+pub fn check_now(automatic: bool) -> UpdateState {
     let mut state = load_state();
-    state.checked_at = Some(Utc::now());
-    match fetch(&url()) {
+    match fetch_detailed(&url()) {
         Ok(signed) => {
-            state.moved_to = signed.payload.moved_to.clone();
+            state.checked_at = Some(Utc::now());
+            if signed.payload.moved_to.is_some() {
+                state.moved = Some(signed.clone());
+                state.moved_to = signed.payload.moved_to.clone();
+            }
             state.latest = Some(signed);
             state.error = None;
         }
-        Err(e) => state.error = Some(e),
+        Err(FetchError::Offline(_)) if automatic => return state,
+        Err(e) => {
+            state.checked_at = Some(Utc::now());
+            state.error = Some(e.text());
+        }
     }
     save_state(&state);
     state
@@ -323,6 +383,31 @@ mod tests {
         let dropped = verified_state(state, &trusted);
         assert_eq!(dropped.latest, None);
         assert_eq!(dropped.moved_to, None);
+
+        // Nouveau canal, qui ne répète pas le déménagement : l'annonce
+        // précédente est gardée (L7).
+        let plain = release::sign_latest(&key, &latest("9.9.10")).unwrap();
+        let state = UpdateState {
+            latest: Some(plain.clone()),
+            moved: Some(good.clone()),
+            ..UpdateState::default()
+        };
+        let kept = verified_state(state, &trusted);
+        assert_eq!(kept.latest, Some(plain.clone()));
+        assert_eq!(
+            kept.moved_to.as_deref(),
+            Some("https://example.org/latest.json")
+        );
+        // Annonce altérée : oubliée.
+        let mut forged = good.clone();
+        forged.payload.moved_to = Some("https://attaquant.example/latest.json".into());
+        let state = UpdateState {
+            latest: Some(plain),
+            moved: Some(forged),
+            ..UpdateState::default()
+        };
+        let kept = verified_state(state, &trusted);
+        assert_eq!((kept.moved, kept.moved_to), (None, None));
 
         let other = SigningIdentity::from_seed(&[8u8; 32]);
         let foreign = release::sign_latest(&other, &moved).unwrap();
