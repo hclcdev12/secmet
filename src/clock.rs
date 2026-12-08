@@ -86,10 +86,13 @@ pub fn ntp_synchronized() -> bool {
     Path::new(TIMESYNC_FLAG).exists()
 }
 
-/// Analyse un horodatage de l'application.
+/// Analyse un horodatage de l'application (heure locale, sans fuseau).
+/// L'heure répétée au passage à l'heure d'hiver est ambiguë : la première
+/// des deux est retenue, la plus prudente pour un plancher d'horloge. Jusqu'à
+/// la 0.6.7, l'horodatage était ignoré (audit de logique du 2026-12-08, L6).
 pub fn parse_stamp(text: &str) -> Option<DateTime<Local>> {
     let naive = NaiveDateTime::parse_from_str(text.trim(), STAMP_FORMAT).ok()?;
-    Local.from_local_datetime(&naive).single()
+    Local.from_local_datetime(&naive).earliest()
 }
 
 /// Analyse une saisie `AAAA-MM-JJ HH:MM` (secondes tolérées).

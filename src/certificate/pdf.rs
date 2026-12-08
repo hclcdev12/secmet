@@ -1,7 +1,6 @@
 //! Génération PDF native (`secmet-attest` : signature Ed25519, QR Base45,
 //! PDF sans Chromium) et ouverture des certificats.
 
-use chrono::NaiveDateTime;
 use secmet_attest::model::{
     Attestation, BenchFacts, DiskFacts, Disposition, ErasureFacts, NistLevel, Outcome,
     ValidationFacts, SCHEMA_VERSION,
@@ -297,10 +296,12 @@ pub fn render_pdf_bundle_in(
     Ok(exported)
 }
 
+/// Durée entre deux horodatages locaux, en temps écoulé réel : un passage
+/// à l'heure d'été ou d'hiver entre les deux ne la fausse plus d'une heure
+/// (audit de logique du 2026-12-08, L6).
 fn duration_seconds(start: Option<&str>, end: Option<&str>) -> Option<u64> {
-    let fmt = "%Y-%m-%d %H:%M:%S";
-    let s = NaiveDateTime::parse_from_str(start?, fmt).ok()?;
-    let e = NaiveDateTime::parse_from_str(end?, fmt).ok()?;
+    let s = crate::clock::parse_stamp(start?)?;
+    let e = crate::clock::parse_stamp(end?)?;
     (e >= s).then(|| (e - s).num_seconds().max(0) as u64)
 }
 
