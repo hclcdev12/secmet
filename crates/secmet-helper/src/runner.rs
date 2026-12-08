@@ -483,6 +483,28 @@ pub fn prepare_canaries(
     count_canaries_present(target, seed, sample)
 }
 
+/// Erreur qui dit que le disque n'est plus joignable (débranché, lien USB
+/// ou SATA tombé), pas que son support est abîmé.
+fn link_lost(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::ENODEV | libc::ENXIO | libc::ENOMEDIUM | libc::ESHUTDOWN | libc::ENOTCONN)
+    )
+}
+
+/// Lit un bloc ; une erreur de support est relue une fois avant d'être
+/// retenue (erreur passagère pendant une réinitialisation du lien).
+fn read_block_twice(target: &mut dyn Target, lba: u64, block: &mut [u8]) -> io::Result<()> {
+    match target.read_blocks(lba, block) {
+        Err(e) if !link_lost(&e) => target.read_blocks(lba, block),
+        other => other,
+    }
+}
+
+/// Lit l'échantillon. Un bloc illisible est une preuve contre le support
+/// (secteurs illisibles, destruction) ; un disque injoignable ou dont aucun
+/// bloc ne se lit ne prouve rien sur le support : erreur d'E/S, le disque
+/// est à relancer (Annexe E : erreur de liaison).
 fn read_sample(
     target: &mut dyn Target,
     sample: &[u64],
@@ -490,14 +512,34 @@ fn read_sample(
 ) -> Result<Vec<canary::SampleRead>, StepFailure> {
     let block_size = target.block_size() as usize;
     let mut reads = Vec::with_capacity(sample.len());
+    let mut unreadable = 0usize;
     for (i, &lba) in sample.iter().enumerate() {
         if phase.cancelled() {
             return Err(StepFailure::Cancelled);
         }
         let mut block = vec![0u8; block_size];
-        let data = target.read_blocks(lba, &mut block).ok().map(|()| block);
+        let data = match read_block_twice(target, lba, &mut block) {
+            Ok(()) => Some(block),
+            Err(e) if link_lost(&e) => {
+                return Err(StepFailure::Io(format!(
+                    "disque injoignable pendant la relecture (LBA {lba}) : {e} ; \
+                     liaison perdue, rebrancher le disque et relancer"
+                )));
+            }
+            Err(_) => {
+                unreadable += 1;
+                None
+            }
+        };
         reads.push(canary::SampleRead { lba, data });
         phase.bytes((i as u64 + 1) * block_size as u64);
+    }
+    if !sample.is_empty() && unreadable == sample.len() {
+        return Err(StepFailure::Io(format!(
+            "aucun des {} blocs relus n'est lisible : liaison perdue ou disque hors \
+             service, rebrancher le disque et relancer",
+            sample.len()
+        )));
     }
     Ok(reads)
 }
@@ -921,8 +963,10 @@ pub fn run_plan(
                 .to_string(),
         });
     }
-    // Verdict final : arrêt avant la première étape compris.
-    let verdict = if traces.is_empty() && report.outcome == Outcome::Cancelled {
+    // Verdict final. Un arrêt, pendant une étape ou entre deux, reste un
+    // arrêt (à relancer) : les replis non tentés auraient pu effacer le
+    // disque, l'échec d'une étape précédente ne le condamne pas.
+    let verdict = if report.outcome == Outcome::Cancelled {
         FinalVerdict::cancelled()
     } else {
         classify_run(plan, &traces)
@@ -963,6 +1007,14 @@ pub mod memory {
         pub drop_writes: bool,
         /// LBA dont la lecture échoue.
         pub unreadable: BTreeSet<u64>,
+        /// LBA dont la première lecture après la commande firmware échoue,
+        /// la suivante réussit.
+        pub transient_after_firmware: BTreeSet<u64>,
+        transient: BTreeSet<u64>,
+        /// Après la commande firmware, toute lecture échoue avec cette
+        /// erreur système (disque débranché, lien tombé).
+        pub reads_fail_after_firmware: Option<i32>,
+        reads_failing: Option<i32>,
         /// Nombre d'écritures reçues.
         pub writes: u64,
         /// Nombre de `flush`.
@@ -978,6 +1030,10 @@ pub mod memory {
                 firmware: FakeFirmware::Zeroes,
                 drop_writes: false,
                 unreadable: BTreeSet::new(),
+                transient_after_firmware: BTreeSet::new(),
+                transient: BTreeSet::new(),
+                reads_fail_after_firmware: None,
+                reads_failing: None,
                 writes: 0,
                 flushes: 0,
             }
@@ -1020,6 +1076,12 @@ pub mod memory {
         fn read_blocks(&mut self, lba: u64, buf: &mut [u8]) -> io::Result<()> {
             let range = self.range(lba, buf.len())?;
             let blocks = buf.len() as u64 / self.block_size;
+            if let Some(errno) = self.reads_failing {
+                return Err(io::Error::from_raw_os_error(errno));
+            }
+            if (lba..lba + blocks).any(|l| self.transient.remove(&l)) {
+                return Err(io::Error::from_raw_os_error(libc::EIO));
+            }
             if (lba..lba + blocks).any(|l| self.unreadable.contains(&l)) {
                 return Err(io::Error::other("erreur de lecture simulée"));
             }
@@ -1069,6 +1131,8 @@ pub mod memory {
                 }
             }
             observer.progress(100);
+            self.reads_failing = self.reads_fail_after_firmware;
+            self.transient = std::mem::take(&mut self.transient_after_firmware);
             Ok(())
         }
 
@@ -1250,6 +1314,85 @@ mod tests {
             Some("CanaryNotWritten")
         );
         assert_ne!(report.achieved_level.as_deref(), Some("Purge"));
+    }
+
+    fn run(disk: &mut MemoryDisk, plan: &ErasePlan) -> JobReport {
+        run_plan(disk, plan, &seed(), &JobHandle::new(), &mut Vec::new())
+    }
+
+    #[test]
+    fn a_lost_link_after_a_good_erase_is_a_retry_not_a_destruction() {
+        // Lien coupé (ENODEV) ou disque muet (EIO partout) après une
+        // commande firmware réussie : rien ne prouve que le support est
+        // abîmé, le disque est à relancer.
+        for errno in [libc::ENODEV, libc::EIO] {
+            let mut plan = plan_for(&caps(true, false), Preferences::default());
+            small_sampling(&mut plan);
+            let mut disk = MemoryDisk::new(512, BLOCKS, 0x42);
+            disk.reads_fail_after_firmware = Some(errno);
+            let report = run(&mut disk, &plan);
+            assert_eq!(report.outcome, Outcome::Failed, "{report:?}");
+            assert_eq!(report.disposition, "retry", "errno {errno} : {report:?}");
+            assert!(
+                !report
+                    .disposition_reasons
+                    .iter()
+                    .any(|r| r == "UnreadableSectors"),
+                "{report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_transient_read_error_is_read_again_isolated_bad_sectors_still_condemn() {
+        let mut plan = plan_for(&caps(true, false), Preferences::default());
+        small_sampling(&mut plan);
+        // Erreur passagère sur un bloc de l'échantillon : relu, succès.
+        let mut disk = MemoryDisk::new(512, BLOCKS, 0x42);
+        disk.transient_after_firmware = [0, BLOCKS - 1].into_iter().collect();
+        let report = run(&mut disk, &plan);
+        assert_eq!(report.outcome, Outcome::Success, "{report:?}");
+        // Secteurs réellement illisibles (le reste se lit) : destruction.
+        let mut disk = MemoryDisk::new(512, BLOCKS, 0x42);
+        disk.unreadable = [0, BLOCKS - 1].into_iter().collect();
+        let report = run(&mut disk, &plan);
+        assert_eq!(report.disposition, "destroy_required", "{report:?}");
+        assert!(report
+            .disposition_reasons
+            .iter()
+            .any(|r| r == "UnreadableSectors"));
+    }
+
+    /// Demande l'arrêt dès la fin de la première étape, comme un opérateur
+    /// qui clique « Arrêter » pendant une commande firmware non
+    /// interruptible.
+    struct StopAfterFirstStep<'a> {
+        handle: &'a JobHandle,
+    }
+
+    impl EventSink for StopAfterFirstStep<'_> {
+        fn emit(&mut self, event: Event) {
+            if matches!(event, Event::StepFinished { .. }) {
+                self.handle.request_cancel();
+            }
+        }
+    }
+
+    #[test]
+    fn a_stop_between_two_steps_stays_a_stop() {
+        // Firmware sans effet (canaris encore lisibles), arrêt demandé
+        // avant le repli : « arrêté, à relancer », pas « à détruire ».
+        let mut plan = plan_for(&caps(true, false), Preferences::default());
+        small_sampling(&mut plan);
+        let mut disk = MemoryDisk::new(512, BLOCKS, 0x42);
+        disk.firmware = FakeFirmware::Ignores;
+        let handle = JobHandle::new();
+        let mut sink = StopAfterFirstStep { handle: &handle };
+        let report = run_plan(&mut disk, &plan, &seed(), &handle, &mut sink);
+        assert_eq!(report.outcome, Outcome::Cancelled, "{report:?}");
+        assert_eq!(report.steps.len(), 1, "{report:?}");
+        assert_eq!(report.disposition, "retry", "{report:?}");
+        assert_eq!(report.disposition_reasons, ["Cancelled"]);
     }
 
     #[test]
