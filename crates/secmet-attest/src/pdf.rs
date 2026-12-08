@@ -1392,14 +1392,15 @@ struct LotRow {
     height: f64,
 }
 
-/// Machines distinctes du lot (numéros de série DMI non vides).
+/// Machines distinctes du lot (même règle que le manifeste, voir
+/// [`crate::consolidation::count_machines`]).
 fn machines_count(certs: &[RenderedCertificate]) -> usize {
-    let serials: std::collections::HashSet<&str> = certs
-        .iter()
-        .map(|c| c.signed.payload.bench.serial.as_str())
-        .filter(|s| !s.is_empty())
-        .collect();
-    serials.len()
+    crate::consolidation::count_machines(certs.iter().map(|c| {
+        (
+            c.signed.payload.bench.serial.as_str(),
+            c.signed.payload.session_id.as_str(),
+        )
+    }))
 }
 
 /// Règle d'identité (Annexe M) : plusieurs machines dans le lot → le

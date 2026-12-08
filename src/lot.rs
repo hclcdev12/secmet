@@ -857,39 +857,45 @@ impl Lot {
         }
     }
 
+    /// Machines distinctes, même règle que le PDF du lot et le
+    /// regroupement : série exploitable, sinon une machine par session
+    /// (une valeur d'usine comme « To Be Filled By O.E.M. » n'identifie
+    /// rien).
     pub fn machines_count(&self) -> u32 {
-        let mut serials = std::collections::HashSet::new();
-        let mut count = 0u32;
-        for e in self
-            .state
-            .entries
-            .iter()
-            .filter(|e| e.status != EntryStatus::Replaced)
-        {
-            if e.machine.serial.is_empty() || serials.insert(e.machine.serial.clone()) {
-                count += 1;
-            }
-        }
-        count
+        let count = secmet_attest::consolidation::count_machines(
+            self.state
+                .entries
+                .iter()
+                .filter(|e| e.status != EntryStatus::Replaced)
+                .map(|e| (e.machine.serial.as_str(), e.session_id.as_str())),
+        );
+        u32::try_from(count).unwrap_or(u32::MAX)
     }
 
-    /// Entrée précédente de la même machine (série DMI identique non vide,
-    /// ou mêmes numéros de série de disques), non remplacée.
+    /// Entrée précédente de la même machine (même série DMI exploitable,
+    /// ou mêmes numéros de série de disques), non remplacée. Une série vide
+    /// ou d'usine (« To Be Filled By O.E.M. », « Default string »…)
+    /// n'identifie aucune machine : deux cartes qui l'annoncent ne sont pas
+    /// la même.
     pub fn find_previous(
         &self,
         machine: &MachineIdentity,
         disks: &[DiskIdentity],
     ) -> Option<&MachineEntry> {
+        use secmet_attest::consolidation::usable_serial;
         let disk_serials: Vec<&str> = disks
             .iter()
-            .map(|d| d.serial.as_str())
-            .filter(|s| !s.is_empty())
+            .filter_map(|d| usable_serial(&d.serial))
             .collect();
+        let machine_serial = usable_serial(&machine.serial);
         self.state.entries.iter().rev().find(|e| {
             if e.status == EntryStatus::Replaced {
                 return false;
             }
-            let same_machine = !machine.serial.is_empty() && e.machine.serial == machine.serial;
+            let same_machine = machine_serial.is_some_and(|serial| {
+                usable_serial(&e.machine.serial)
+                    .is_some_and(|other| other.eq_ignore_ascii_case(serial))
+            });
             let same_disks = !disk_serials.is_empty()
                 && disk_serials
                     .iter()
@@ -1739,6 +1745,38 @@ mod tests {
             e2
         );
         assert!(again.find_previous(&machine(""), &[disk("ZZ")]).is_none());
+    }
+
+    #[test]
+    fn factory_machine_serials_are_never_the_same_machine() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lot = Lot::open(tmp.path(), "Jean", "", "secmet", LotScope::Machines).unwrap();
+        lot.start_machine(machine("To Be Filled By O.E.M."), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        lot.start_machine(machine("Default string"), vec![disk("D2")], "SEC-2")
+            .unwrap();
+        // Une troisième carte d'usine n'est pas « déjà dans le lot » :
+        // « Remplacer » n'est pas proposé, rien n'est retiré du lot.
+        assert!(lot
+            .find_previous(&machine("To Be Filled By O.E.M."), &[disk("D3")])
+            .is_none());
+        // Mêmes disques : c'est bien la même machine refaite.
+        assert!(lot
+            .find_previous(&machine("To Be Filled By O.E.M."), &[disk("D1")])
+            .is_some());
+        // Disques à série d'usine : n'identifient rien non plus.
+        lot.start_machine(machine(""), vec![disk("0000000000")], "SEC-0")
+            .unwrap();
+        assert!(lot
+            .find_previous(&machine(""), &[disk("0000000000")])
+            .is_none());
+        // Chaque session sans série vraie compte une machine, comme le PDF ;
+        // une relance dans la même session ne compte pas deux fois.
+        lot.start_machine(machine(""), vec![disk("D4")], "SEC-3")
+            .unwrap();
+        lot.start_machine(machine(""), vec![disk("D4")], "SEC-3")
+            .unwrap();
+        assert_eq!(lot.machines_count(), 4);
     }
 
     #[test]

@@ -430,10 +430,20 @@ fn instant(a: &SignedAttestation) -> &str {
 /// BIOS), en minuscules.
 const PLACEHOLDER_SERIALS: &[&str] = &[
     "to be filled by o.e.m.",
+    "to be filled by o.e.m",
     "default string",
+    "default",
     "system serial number",
+    "system serial",
+    "chassis serial number",
+    "serial number",
     "not specified",
     "not applicable",
+    "not available",
+    "invalid",
+    "unknown",
+    "oem",
+    "o.e.m.",
     "none",
     "n/a",
     "0123456789",
@@ -444,6 +454,22 @@ const PLACEHOLDER_SERIALS: &[&str] = &[
 /// un seul caractère répété comme `0000000`).
 pub fn machine_serial(raw: &str) -> Option<&str> {
     usable_serial(raw)
+}
+
+/// Nombre de machines distinctes, une seule règle pour le manifeste du
+/// lot, son PDF et le regroupement : une série exploitable compte une fois ;
+/// sans série (vide ou valeur d'usine), chaque session d'effacement est une
+/// machine (une relance dans la même session ne la compte pas deux fois).
+/// `items` : (série de la machine, session).
+pub fn count_machines<'a>(items: impl IntoIterator<Item = (&'a str, &'a str)>) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    items
+        .into_iter()
+        .filter(|(serial, session)| match usable_serial(serial) {
+            Some(serial) => seen.insert(format!("s:{}", serial.to_lowercase())),
+            None => seen.insert(format!("e:{session}")),
+        })
+        .count()
 }
 
 /// Numéro de série (machine ou disque) qui identifie quelque chose : ni
@@ -509,9 +535,17 @@ fn disk_key(a: &SignedAttestation) -> Option<(String, String, String)> {
     // La machine fait partie de l'identité : deux portables dont les disques
     // annoncent la même série (série générique, pont USB) ne sont pas un
     // repassage, et un échec ne disparaît pas derrière le succès de l'autre.
-    let machine = usable_serial(&a.payload.bench.serial)
-        .unwrap_or_default()
-        .to_lowercase();
+    // Sans série de machine exploitable (valeur d'usine), le constructeur
+    // et le modèle du poste séparent au moins deux modèles différents.
+    let bench = &a.payload.bench;
+    let machine = match usable_serial(&bench.serial) {
+        Some(serial) => serial.to_lowercase(),
+        None => format!(
+            "?{}|{}",
+            bench.manufacturer.trim().to_lowercase(),
+            bench.model.trim().to_lowercase()
+        ),
+    };
     Some((
         a.payload.disk.model.trim().to_lowercase(),
         serial.to_lowercase(),
@@ -1406,6 +1440,10 @@ pub(crate) mod tests {
             "To Be Filled By O.E.M.",
             "Default string",
             "0000000",
+            "Not Available",
+            "INVALID",
+            "OEM",
+            "System Serial",
         ] {
             assert_eq!(machine_serial(raw), None, "{raw:?}");
         }
@@ -1413,6 +1451,53 @@ pub(crate) mod tests {
         let mut serials = ["PC-10", "pc-9", "PC-1", "PC-B2"];
         serials.sort_by_key(|s| natural_key(s));
         assert_eq!(serials, ["PC-1", "pc-9", "PC-10", "PC-B2"]);
+    }
+
+    #[test]
+    fn machines_are_counted_the_same_way_everywhere() {
+        // Deux sessions sur la même vraie série : une machine ; deux
+        // sessions sans série ou avec une valeur d'usine : deux machines ;
+        // une relance dans la même session : toujours une.
+        assert_eq!(count_machines([("5CG1", "SEC-1"), ("5cg1", "SEC-2")]), 1);
+        assert_eq!(
+            count_machines([
+                ("To Be Filled By O.E.M.", "SEC-1"),
+                ("To Be Filled By O.E.M.", "SEC-2"),
+                ("", "SEC-3"),
+                ("", "SEC-3"),
+            ]),
+            3
+        );
+    }
+
+    #[test]
+    fn two_factory_serial_machines_are_not_merged_through_their_disks() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Même modèle et même série de disque, sur deux postes d'usine de
+        // modèles différents : l'échec du premier reste un échec.
+        let a = write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "M",
+            &[("S1", false, "2026-11-26 10:00:00")],
+        );
+        let b = write_lot(
+            tmp.path(),
+            1,
+            "L-B",
+            "M",
+            &[("S1", true, "2026-11-26 11:00:00")],
+        );
+        let mut la = load_lot(&a).unwrap();
+        la.certificates[0].payload.bench.serial = "Default string".into();
+        la.certificates[0].payload.bench.model = "Board A".into();
+        let mut lb = load_lot(&b).unwrap();
+        lb.certificates[0].payload.bench.serial = "To Be Filled By O.E.M.".into();
+        lb.certificates[0].payload.bench.model = "Board B".into();
+        let g = build(vec![la, lb], &trust()).unwrap();
+        let t = g.totals();
+        assert_eq!((t.disks, t.failed, t.redone), (2, 1, 0));
     }
 
     #[test]
