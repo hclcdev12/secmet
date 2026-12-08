@@ -516,6 +516,16 @@ pub(super) fn build_ui(app: &Application) {
     let operations_active_for_start = operations_active.clone();
 
     start_button.connect_clicked(move |_| {
+        // Effacement, déverrouillage ou retrait de zone cachée en cours : la
+        // liste peut être reconstruite à leur fin.
+        if operations_active_for_start.get() {
+            show_error_dialog(
+                &window_clone,
+                &tr("Opérations en cours"),
+                &tr("Des opérations sont déjà en cours."),
+            );
+            return;
+        }
         let selected_disks = get_selected_disks(&disk_widgets_clone.borrow());
 
         if selected_disks.is_empty() {

@@ -69,6 +69,10 @@ pub struct Server {
     shutdown: AtomicBool,
     /// Connexions acceptées et encore ouvertes.
     connections: AtomicUsize,
+    /// Retraits de zone cachée en cours : le daemon ne s'arrête pas et
+    /// ne met pas le poste en veille pendant que `ignore_hpa` est modifié
+    /// et qu'un disque est retiré du noyau.
+    hidden_area_removals: AtomicUsize,
     /// Dernière fermeture de connexion (ou démarrage) : sert à l'arrêt
     /// automatique d'un daemon orphelin.
     last_activity: Mutex<Instant>,
@@ -135,6 +139,7 @@ impl Server {
             config,
             shutdown: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
+            hidden_area_removals: AtomicUsize::new(0),
             last_activity: Mutex::new(Instant::now()),
             socket_inode: Mutex::new(None),
         })
@@ -168,8 +173,13 @@ impl Server {
     /// job (commande firmware bloquante comprise) va toujours à son terme,
     /// sinon ses étapes finales (levée du mot de passe ATA, validation,
     /// rapport) seraient perdues.
+    /// Un job, une analyse ou un retrait de zone cachée est en cours.
+    fn busy(&self) -> bool {
+        self.sessions.any_job_running() || self.hidden_area_removals.load(Ordering::SeqCst) > 0
+    }
+
     fn should_stop(&self) -> bool {
-        if self.sessions.any_job_running() {
+        if self.busy() {
             return false;
         }
         if self.shutdown.load(Ordering::SeqCst) {
@@ -387,7 +397,7 @@ impl Server {
             }
             Command::Shutdown {} => {
                 self.request_shutdown();
-                let deferred = self.sessions.any_job_running();
+                let deferred = self.busy();
                 Ok(json!({
                     "stopping": true,
                     "deferred": deferred,
@@ -461,7 +471,7 @@ impl Server {
         let id = self.sessions.resolve_fresh(token, now)?;
         let expected = self.session_identity(id)?;
         self.ensure_no_job(id)?;
-        if self.sessions.any_job_running() {
+        if self.busy() {
             // La mise en veille coupe l'alimentation de tous les disques :
             // interdite tant qu'un effacement ou une analyse tourne.
             return Err(HelperError::JobRunning);
@@ -519,6 +529,14 @@ impl Server {
         let before = hidden.visible_sectors;
         // Aucun descripteur ne doit rester ouvert pendant le retrait du disque.
         drop(isolated);
+        self.hidden_area_removals.fetch_add(1, Ordering::SeqCst);
+        struct Removal<'a>(&'a AtomicUsize);
+        impl Drop for Removal<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let _removal = Removal(&self.hidden_area_removals);
         let back =
             hpa::reprobe_without_hpa(paths, &expected.name, &address, Duration::from_secs(20))?;
         let (_, scan) = identity::scan(paths, &back, OpenMode::ReadOnly)?;

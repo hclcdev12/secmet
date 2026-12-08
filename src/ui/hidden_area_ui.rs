@@ -53,6 +53,7 @@ pub(super) fn remove_from_list(ctx: &CondemnContext, disk_name: &str) {
 fn run(ctx: CondemnContext, name: String) {
     ctx.operations_active.set(true);
     ctx.refresh_button.set_sensitive(false);
+    super::disk_list::refresh_action_buttons(&ctx.disk_widgets.borrow());
     ctx.global_status.set_text(&trf(
         "Retrait de la zone cachée de {disk}…",
         &[("disk", &name)],
@@ -84,6 +85,7 @@ fn run(ctx: CondemnContext, name: String) {
         };
         ctx.operations_active.set(false);
         ctx.refresh_button.set_sensitive(true);
+        super::disk_list::refresh_action_buttons(&ctx.disk_widgets.borrow());
         ctx.global_status.set_text("");
         match outcome {
             Ok(done) if done.hpa_remaining > 0 => show_error_dialog(

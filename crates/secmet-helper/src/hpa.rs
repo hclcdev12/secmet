@@ -21,6 +21,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use secmet_device::sysfs::SysfsPaths;
@@ -86,6 +87,11 @@ fn write(path: &Path, value: &str) -> Result<()> {
         .map_err(|e| HelperError::io(format!("écriture de {}", path.display()), e))
 }
 
+/// Un seul retrait à la fois : deux retraits entrelacés liraient chacun
+/// la valeur posée par l'autre comme « valeur d'origine » et laisseraient
+/// `ignore_hpa` à 1.
+static REPROBE: Mutex<()> = Mutex::new(());
+
 /// Remet `ignore_hpa` à sa valeur d'origine en sortie de portée, y compris
 /// sur une erreur : le réglage du noyau ne doit jamais rester modifié.
 struct IgnoreHpa {
@@ -107,7 +113,12 @@ impl IgnoreHpa {
 
 impl Drop for IgnoreHpa {
     fn drop(&mut self) {
-        let _ = fs::write(&self.path, &self.previous);
+        if let Err(e) = fs::write(&self.path, &self.previous) {
+            eprintln!(
+                "[secmet-helper] ignore_hpa n'a pas pu reprendre sa valeur {} : {e}",
+                self.previous
+            );
+        }
     }
 }
 
@@ -133,19 +144,29 @@ pub fn reprobe_without_hpa(
     address: &ScsiAddress,
     timeout: Duration,
 ) -> Result<String> {
+    let _one_at_a_time = REPROBE.lock().unwrap_or_else(|e| e.into_inner());
     let _ignore_hpa = IgnoreHpa::enable(paths)?;
     write(
         &paths.sys.join("block").join(name).join("device/delete"),
         "1",
     )?;
-    write(
-        &paths
-            .sys
-            .join("class/scsi_host")
-            .join(format!("host{}", address.host))
-            .join("scan"),
-        &format!("{} {} {}", address.channel, address.target, address.lun),
-    )?;
+    let scan = paths
+        .sys
+        .join("class/scsi_host")
+        .join(format!("host{}", address.host))
+        .join("scan");
+    let wanted = format!("{} {} {}", address.channel, address.target, address.lun);
+    if write(&scan, &wanted).is_err() {
+        // Le disque est retiré : un balayage complet de l'hôte, puis, à
+        // défaut, seul un rebranchement le fera revenir.
+        write(&scan, "- - -").map_err(|_| {
+            HelperError::Refused(format!(
+                "le disque a été retiré mais le port {} n'a pas pu être rebalayé : \
+                 rebrancher le disque ou redémarrer le poste",
+                address.hctl()
+            ))
+        })?;
+    }
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(back) = block_name_at(paths, address) {
