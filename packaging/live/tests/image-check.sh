@@ -19,6 +19,11 @@ trap 'rm -rf "$T"' EXIT
 BIN="$T/bin"
 mkdir -p "$BIN"
 failures=0
+# root-dir.sh (overlay) : bibliothèque des scripts ; dossiers « de root »
+# appartenant ici à l'utilisateur du test.
+export SECMET_LIB="$ROOT_DIR/packaging/live/overlay/usr/local/lib/secmet"
+export SECMET_ROOT_UID
+SECMET_ROOT_UID=$(id -u)
 
 # --- doublures -------------------------------------------------------------
 cat > "$BIN/mountpoint" <<'SH'

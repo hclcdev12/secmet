@@ -107,6 +107,7 @@ test-live-scripts: ## Test des scripts de démarrage de la clé (mise à jour, a
 	@./packaging/live/tests/image-check.sh
 	@./packaging/live/tests/key-mounts.sh
 	@./packaging/live/tests/first-boot.sh
+	@./packaging/live/tests/root-dir.sh
 
 test-docs: ## Test de la documentation installée (install-docs.sh, check-installed-docs.sh)
 	@./packaging/tests/install-docs.sh

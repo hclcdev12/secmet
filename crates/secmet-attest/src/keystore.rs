@@ -234,12 +234,30 @@ pub fn create(path: &Path, mode: CreateMode) -> Result<SigningIdentity> {
     File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|e| AttestError::io(format!("fsync {}", dir.display()), e))?;
-    fs::write(
-        public_key_path(path),
-        format!("{}\n", identity.public_key_hex()),
-    )
-    .map_err(|e| AttestError::io("clé publique", e))?;
+    write_public_key(&public_key_path(path), &identity.public_key_hex())?;
     Ok(identity)
+}
+
+/// Écrit la clé publique sans jamais suivre de lien : fichier temporaire
+/// créé de façon exclusive (`O_EXCL` refuse un lien déjà posé), puis
+/// renommé par-dessus l'ancienne `.pub`, qui est remplacée et non suivie si
+/// c'est un lien (audit de sécurité du 2026-12-07, H1 : `.pub` changée en
+/// lien vers un fichier système avant une création par root).
+fn write_public_key(pub_path: &Path, public_key_hex: &str) -> Result<()> {
+    let tmp = pub_path.with_extension(format!("pub.tmp-{}", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o644);
+    let written = options
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(format!("{public_key_hex}\n").as_bytes()))
+        .and_then(|()| fs::rename(&tmp, pub_path));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(AttestError::io("clé publique", e));
+    }
+    Ok(())
 }
 
 /// Entrée de l'historique des clés.
@@ -335,6 +353,28 @@ mod tests {
         assert!(!path.exists());
         assert!(!public_key_path(&path).exists());
         assert_eq!(state(&path).unwrap(), KeyState::Missing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_public_key_symlink_is_replaced_never_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = key_path(&tmp);
+        let victim = tmp.path().join("victim");
+        fs::write(&victim, "intact\n").unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&victim, public_key_path(&path)).unwrap();
+        let identity = create(&path, CreateMode::Replace).unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "intact\n");
+        let pub_path = public_key_path(&path);
+        assert!(!fs::symlink_metadata(&pub_path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(
+            fs::read_to_string(&pub_path).unwrap().trim(),
+            identity.public_key_hex()
+        );
     }
 
     #[test]

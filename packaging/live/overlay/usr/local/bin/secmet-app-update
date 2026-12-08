@@ -32,10 +32,18 @@ TRUST_KEYS="
 bde3e3d9de271f8de9bb26c8dd4ed73f4c7344e309ebac7c3dffd50e02ca3bd5
 "
 mountpoint -q "$DATA" || exit 0
+. "${SECMET_LIB:-/usr/local/lib/secmet}/root-dir.sh"
+# app/ appartient à l'opérateur : chaque version est recopiée dans un dossier
+# de root avant d'être vérifiée, puis déployée depuis cette copie. Le paquet
+# vérifié est ainsi celui qui est déployé, même si app/ change entre-temps
+# (audit de sécurité du 2026-12-07, H1).
+STAGE="$RUN/secmet-app-update.d"
+rm -rf "$STAGE"
+trap 'rm -rf "$STAGE"' EXIT
 # Clé fabriquée sans app/ (racine root 0755) : l'opérateur ne pourrait pas
 # le créer et « Installer la mise à jour » échouerait (EACCES).
 if [ ! -d "$STORE" ]; then
-    mkdir -p "$STORE" && chown 1000:1000 "$STORE" && chmod 700 "$STORE"
+    mkdir -p "$STORE" && chown -h 1000:1000 "$STORE" && chmod 700 "$STORE"
     exit 0
 fi
 installed=$(dpkg-query -W -f='${Version}' secmet 2>/dev/null | sed 's/~.*//')
@@ -98,6 +106,16 @@ for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
         logger -t secmet-app-update "version $version reportée : lot ${blocker%% *} ouvert sous secmet ${blocker#* } ; déploiement au démarrage qui suivra sa clôture"
         continue
     fi
+    # Copie des fichiers ordinaires du dossier (paquet, SHA256SUMS et sa
+    # signature) ; un lien symbolique n'est pas recopié.
+    rm -rf "$STAGE"
+    mkdir -m 700 -p "$STAGE/app/$version" || continue
+    for f in "$dir"/*; do
+        [ -f "$f" ] && [ ! -L "$f" ] && cp -- "$f" "$STAGE/app/$version/" 2>/dev/null
+    done
+    dir="$STAGE/app/$version"
+    deb="$dir/$(basename "$deb")"
+    [ -f "$deb" ] || continue
     tv=$(date +%s)
     if ! secmet-release verify "$dir" "$@" --file "$(basename "$deb")" >/dev/null 2>&1; then
         logger -t secmet-app-update "version $version : signature ou empreinte invalide, ignorée"
@@ -118,7 +136,7 @@ for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
     # base dpkg garde la version de l'image, sans conséquence ; le script
     # postinst du paquet ne fait que retirer des fichiers d'anciennes versions
     # absents de l'image. Diagnostic conservé sur la partition de données.
-    LOG="$DATA/logs/system/app-update-$(tr -d - < /proc/sys/kernel/random/boot_id).log"
+    LOG="app-update-$(tr -d - < /proc/sys/kernel/random/boot_id).log"
     t0=$(date +%s%N)
     {
         echo "$(date +%T) version $version : $deb"
@@ -130,10 +148,14 @@ for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
         fi && echo "$version" > "$RUN/secmet-app-update.version"
         echo "$(date +%T) fin"
     } > "$RUN/secmet-app-update.log" 2>&1
-    mkdir -p "$DATA/logs/system" 2>/dev/null
-    cp "$RUN/secmet-app-update.log" "$LOG" 2>/dev/null || true
+    # logs/ appartient à l'opérateur : copie seulement dans logs/system
+    # vérifié (root-dir.sh), en chemins relatifs, dans un sous-shell.
+    (
+        secmet_enter_root_dir "$DATA" logs system &&
+            cp "$RUN/secmet-app-update.log" "$LOG.tmp" && mv -f "$LOG.tmp" "$LOG"
+    ) 2>/dev/null || logger -t secmet-app-update "détail non copié dans logs/system (dossier absent ou pas à root)"
     if [ -f "$RUN/secmet-app-update.version" ]; then
-        logger -t secmet-app-update "SecMet $version déployée depuis la partition de données ($(( ($(date +%s%N) - t0) / 1000000 )) ms ; détail : $LOG)"
+        logger -t secmet-app-update "SecMet $version déployée depuis la partition de données ($(( ($(date +%s%N) - t0) / 1000000 )) ms ; détail : logs/system/$LOG)"
         exit 0
     fi
     logger -t secmet-app-update "version $version : installation échouée ($(tail -1 "$RUN/secmet-app-update.log")), repli"

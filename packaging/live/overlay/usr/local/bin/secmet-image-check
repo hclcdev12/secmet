@@ -22,6 +22,7 @@ RUN="${SECMET_IMAGE_CHECK_RUN:-/run/secmet-image}"
 OUT="$RUN/system-integrity.json"
 MEDIUM="${SECMET_IMAGE_CHECK_MEDIUM:-/run/live/medium}"
 DATA="${SECMET_IMAGE_CHECK_DATA:-/media/secmet-data}"
+. "${SECMET_LIB:-/usr/local/lib/secmet}/root-dir.sh"
 MNT="$RUN/sys"
 # Clés de version acceptées, une par ligne : même liste que TRUST_KEYS de
 # secmet-app-update et RELEASE_PUBLIC_KEYS (src/update.rs, contrôlé par un
@@ -37,8 +38,16 @@ report() { # <status> <écart>
     printf '{\n  "status": "%s",\n  "problems": ["%s"]\n}\n' "$1" "$2" > "$OUT.tmp" && mv -f "$OUT.tmp" "$OUT"
 }
 finish() {
-    if mountpoint -q "$DATA" 2>/dev/null && mkdir -p "$DATA/logs/system" 2>/dev/null; then
-        cp "$OUT" "$DATA/logs/system/image-check.json" 2>/dev/null || true
+    # logs/ appartient à l'opérateur : copie seulement dans logs/system
+    # vérifié (root-dir.sh), en chemins relatifs, dans un sous-shell.
+    if mountpoint -q "$DATA" 2>/dev/null; then
+        (
+            secmet_enter_root_dir "$DATA" logs system || {
+                logger -t secmet-image-check "logs/system n'est pas un dossier de root à sa place : rapport non copié"
+                exit 0
+            }
+            cp "$OUT" image-check.json.tmp 2>/dev/null && mv -f image-check.json.tmp image-check.json
+        ) || true
     fi
     mountpoint -q "$MNT" 2>/dev/null && umount "$MNT" 2>/dev/null
     exit 0

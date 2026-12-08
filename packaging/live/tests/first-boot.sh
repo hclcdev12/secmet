@@ -59,7 +59,10 @@ cat > "$BIN/sfdisk" <<'SH'
 case "$*" in
     *Device,End*) printf 'Device End\n%s 4000000\n' "$FAKE_EXP" ;;
     *Device,Start*) printf 'Device Start\n%s 2048000\n' "$FAKE_EXP" ;;
-    *) cat > /dev/null; echo "sfdisk $*" >> "$FAKE_CALLS" ;;
+    # Seul -N lit sa consigne sur l'entrée standard (--relocate non : lire
+    # ici bloquait le test lancé depuis un terminal).
+    *-N*) cat > /dev/null; echo "sfdisk $*" >> "$FAKE_CALLS" ;;
+    *) echo "sfdisk $*" >> "$FAKE_CALLS" ;;
 esac
 SH
 cat > "$BIN/mount" <<'SH'
@@ -146,6 +149,32 @@ check "moins de 64 Mio libres : rien" eval '! formatted && [ ! -s "$C/calls" ]'
 
 run windows-seulement fstab "System Volume Information" 3000000
 check "export avec le seul dossier de Windows : agrandi" formatted
+
+# Clé de signature absente : créée par `secmet-release keygen`, lancé par
+# setpriv sous l'uid de l'opérateur, jamais par root (audit de sécurité du
+# 2026-12-07, H1). Doublures : setpriv note ses options puis exécute la
+# commande ; secmet-release écrit la clé et note son appel.
+cat > "$BIN/setpriv" <<'SH'
+#!/bin/sh
+args=
+while [ $# -gt 0 ] && [ "$1" != -- ]; do args="$args $1"; shift; done
+shift
+echo "setpriv$args" >> "$FAKE_CALLS"
+exec "$@"
+SH
+cat > "$BIN/secmet-release" <<'SH'
+#!/bin/sh
+echo "secmet-release $*" >> "$FAKE_CALLS"
+: > "$2"
+printf 'public_key   : ab\nkey_id       : cd\n'
+SH
+chmod +x "$BIN/setpriv" "$BIN/secmet-release"
+rm -f "$DATA/config/attestation-key.hex"
+run cle-absente fstab "rapport.pdf" 1000
+check "clé absente : créée" test -f "$DATA/config/attestation-key.hex"
+check "clé créée sous l'uid 1000 (setpriv)" grep -qx "setpriv --reuid=1000 --regid=1000 --clear-groups" "$C/calls"
+check "setpriv avant keygen" eval '[ "$(grep -n "" "$C/calls" | grep -m1 setpriv | cut -d: -f1)" -lt "$(grep -n "" "$C/calls" | grep -m1 "secmet-release keygen" | cut -d: -f1)" ]'
+check "clé créée : journalisée" logged "clé de signature des certificats créée"
 
 if [ "$failures" -ne 0 ]; then
     echo "first-boot : $failures échec(s)"

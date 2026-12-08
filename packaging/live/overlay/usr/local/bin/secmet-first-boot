@@ -3,7 +3,8 @@
 # Etcher/Rufus/dd) : au premier démarrage,
 #   1. la clé de signature des certificats est créée sur la partition de
 #      données si elle manque (l'image publiée n'en contient pas : chaque
-#      clé a la sienne, Annexe M §M.6) ; sa clé publique et son key_id vont
+#      clé a la sienne, Annexe M §M.6), sous l'identité de l'opérateur ;
+#      sa clé publique et son key_id vont
 #      au journal (logs/system/) ;
 #   2. la partition d'export (dernière) est agrandie jusqu'au bout de la
 #      clé. Conditions : la table GPT se termine bien avant la fin du disque
@@ -14,13 +15,17 @@ set -u
 DATA=${SECMET_FIRST_BOOT_DATA:-/media/secmet-data}
 KEY="$DATA/config/attestation-key.hex"
 if mountpoint -q "$DATA" && [ ! -f "$KEY" ] && command -v secmet-release >/dev/null 2>&1; then
+    # config/ est créé par root dans la racine de la partition (root 0755),
+    # puis donné à l'opérateur ; -h : jamais à travers un lien.
     mkdir -p "$DATA/config"
-    chown 1000:1000 "$DATA/config"
+    chown -h 1000:1000 "$DATA/config"
     chmod 700 "$DATA/config"
     # Même format que la clé créée par l'application au premier certificat
-    # (fichier 0600) ; créée par root puis donnée à l'opérateur.
-    if out=$(secmet-release keygen "$KEY" 2>&1); then
-        chown 1000:1000 "$KEY" "${KEY%.hex}.pub"
+    # (fichier 0600). Créée SOUS L'IDENTITÉ DE L'OPÉRATEUR : config/ est à
+    # lui, un lien qu'il y aurait posé (clé publique vers un fichier
+    # système) ne mène qu'à ses propres droits (audit de sécurité du
+    # 2026-12-07, H1). SECMET_FIRST_BOOT_AS : tests seulement.
+    if out=$(${SECMET_FIRST_BOOT_AS-setpriv --reuid=1000 --regid=1000 --clear-groups --} secmet-release keygen "$KEY" 2>&1); then
         logger -t secmet-first-boot "clé de signature des certificats créée : $(printf '%s\n' "$out" | grep -E '^(public_key|key_id)' | tr -s ' ' | paste -sd ' ' -)"
     else
         logger -t secmet-first-boot "création de la clé de signature échouée : $out"

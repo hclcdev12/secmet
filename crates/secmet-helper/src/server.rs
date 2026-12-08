@@ -124,11 +124,11 @@ impl Server {
     /// Coffre ATA : sur la clé SecMet quand le système a démarré dessus et
     /// que sa partition de données est montée (résolu à chaque usage), sinon
     /// le dossier configuré. Un `--vault-dir` explicite (tests) est respecté.
-    fn vault_dir(&self) -> PathBuf {
+    fn vault(&self) -> PasswordVault {
         if self.config.vault_dir == Path::new(crate::vault::DEFAULT_DIR) {
-            crate::vault::resolve_dir(&self.config.vault_dir)
+            PasswordVault::at(crate::vault::resolve(&self.config.vault_dir))
         } else {
-            self.config.vault_dir.clone()
+            PasswordVault::new(self.config.vault_dir.clone())
         }
     }
 
@@ -608,7 +608,7 @@ impl Server {
         drive.security_disable_password(who, &password)?;
         let after = drive.identify()?;
         if !after.security.enabled {
-            let _ = PasswordVault::new(self.vault_dir()).remove(&scan.identity.serial);
+            let _ = self.vault().remove(&scan.identity.serial);
         }
         Ok(json!({
             "unlocked": !after.security.locked,
@@ -698,7 +698,7 @@ impl Server {
         let (handle, mut scan) = identity::scan(&self.config.paths, device, OpenMode::ReadOnly)?;
         // Mot de passe ATA laissé par un SECURITY ERASE interrompu : levée
         // automatique si le coffre le connaît, puis réinspection.
-        let vault = PasswordVault::new(self.vault_dir());
+        let vault = self.vault();
         let recovery = recovery::recover_ata_password(&handle, &scan, &vault);
         if recovery
             .as_ref()
@@ -761,7 +761,7 @@ impl Server {
         let seed = self.session_seed(id)?;
         let rules = canary::SamplingRules::default();
         let sample = canary::sample_lbas(&seed, isolated.device.block_count(), &rules)?;
-        let vault = PasswordVault::new(self.vault_dir());
+        let vault = self.vault();
         let mut target = DiskTarget::new(isolated.device, &isolated.scan, vault);
         let handle = JobHandle::new();
         let mut sink: Vec<Event> = Vec::new();
@@ -860,7 +860,7 @@ impl Server {
                 }
             }
         });
-        let vault = PasswordVault::new(self.vault_dir());
+        let vault = self.vault();
         let plan_view = plan_view(&plan);
         let job_handle = Arc::clone(&handle);
         let scan = isolated.scan.clone();

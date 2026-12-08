@@ -19,6 +19,11 @@ trap 'rm -rf "$T"' EXIT
 BIN="$T/bin"
 mkdir -p "$BIN"
 failures=0
+# root-dir.sh (overlay) : bibliothèque des scripts ; dossiers « de root »
+# appartenant ici à l'utilisateur du test.
+export SECMET_LIB="$ROOT_DIR/packaging/live/overlay/usr/local/lib/secmet"
+export SECMET_ROOT_UID
+SECMET_ROOT_UID=$(id -u)
 
 # --- doublures -------------------------------------------------------------
 cat > "$BIN/mountpoint" <<'SH'
@@ -140,7 +145,7 @@ echo "# la plus récente d'abord (0.3.10 devant 0.3.9 et 0.3.8)"
 setup 0.3.7 0.3.8 0.3.10 0.3.9
 run
 check "déploie 0.3.10 seulement" "0.3.10" "$(deployed)"
-check "vérifie 0.3.10 seulement" "verify $T/data/app/0.3.10 secmet_0.3.10.ubuntu24.04_amd64.deb" "$(cat "$FAKE_CALLS")"
+check "vérifie 0.3.10 seulement, sur sa copie de root" "verify $T/run/secmet-app-update.d/app/0.3.10 secmet_0.3.10.ubuntu24.04_amd64.deb" "$(cat "$FAKE_CALLS")"
 check "marqueur de version" "0.3.10" "$(cat "$T/run/secmet-app-update.version")"
 has "journal : déployée" "SecMet 0.3.10 déployée depuis la partition de données"
 check "détail sur la clé" "1" "$(ls "$T/data/logs/system"/app-update-*.log | wc -l)"
@@ -278,6 +283,14 @@ printf 'deb 0.3.10\n' > "$T/data/app/9*/secmet_9*.ubuntu24.04_amd64.deb"
 run
 check "déploie 0.3.10" "0.3.10" "$(deployed)"
 has "journal : nom invalide" "nom de version invalide, ignoré"
+
+echo "# paquet en lien symbolique : jamais recopié ni déployé (H1)"
+setup 0.3.9 0.3.10 0.3.11
+mv "$T/data/app/0.3.11/secmet_0.3.11.ubuntu24.04_amd64.deb" "$T/elsewhere.deb"
+ln -s "$T/elsewhere.deb" "$T/data/app/0.3.11/secmet_0.3.11.ubuntu24.04_amd64.deb"
+run
+check "0.3.11 (lien) écartée, 0.3.10 déployée" "0.3.10" "$(deployed)"
+check "copie de travail supprimée" "absente" "$([ -e "$T/run/secmet-app-update.d" ] && echo présente || echo absente)"
 
 echo "# partition non montée : sortie silencieuse"
 setup 0.3.7 0.3.10

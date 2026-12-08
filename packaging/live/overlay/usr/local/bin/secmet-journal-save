@@ -5,20 +5,25 @@
 # Lecture depuis un autre poste : simple fichier texte.
 DATA=/media/secmet-data
 mountpoint -q "$DATA" || exit 0
-DIR="$DATA/logs/system"
-mkdir -p "$DIR" || exit 0
+. "${SECMET_LIB:-/usr/local/lib/secmet}/root-dir.sh"
 BOOT=$(tr -d - < /proc/sys/kernel/random/boot_id)
 # État des écritures en attente vers la clé (diagnostic des « Filesystems
 # sync » longs avant la veille) : pages sales, secteurs écrits par partition.
 DEV=$(findmnt -no SOURCE "$DATA" 2>/dev/null | sed 's#/dev/##')
 logger -t secmet-journal-save "avant copie : $(grep -E '^(Dirty|Writeback):' /proc/meminfo | tr -s ' \n' ' ') ; écrits ${DEV%?}* (secteurs) : $(awk -v d="${DEV%?}" '$3 ~ "^"d {printf "%s=%s ", $3, $10}' /proc/diskstats)"
 T0=$(date +%s%N)
-if journalctl -b -o short-monotonic --no-pager > "$DIR/$BOOT.tmp" 2>/dev/null; then
-    mv -f "$DIR/$BOOT.tmp" "$DIR/$BOOT.log"
+# logs/ appartient à l'opérateur : écriture seulement dans logs/system
+# vérifié (root-dir.sh), en chemins relatifs.
+if ! secmet_enter_root_dir "$DATA" logs system; then
+    logger -t secmet-journal-save "logs/system n'est pas un dossier de root à sa place : journal non copié"
+    exit 0
+fi
+if journalctl -b -o short-monotonic --no-pager > "$BOOT.tmp" 2>/dev/null; then
+    mv -f "$BOOT.tmp" "$BOOT.log"
 else
-    rm -f "$DIR/$BOOT.tmp"
+    rm -f "$BOOT.tmp"
 fi
 logger -t secmet-journal-save "copie du journal : $(( ($(date +%s%N) - T0) / 1000000 )) ms"
 # Au plus 20 démarrages conservés.
-ls -t "$DIR"/*.log 2>/dev/null | tail -n +21 | xargs -r rm -f
+ls -t -- *.log 2>/dev/null | tail -n +21 | xargs -r rm -f --
 exit 0
