@@ -35,6 +35,29 @@ thread_local! {
     static CURRENT_ENTRY: Cell<Option<u32>> = const { Cell::new(None) };
     static PENDING_REPLACE: Cell<Option<u32>> = const { Cell::new(None) };
     static BANNER: RefCell<Option<glib::WeakRef<GtkBox>>> = const { RefCell::new(None) };
+    /// Lot qui ne peut plus être écrit (journal ou `lot.json` refusés,
+    /// reprise impossible) : plus aucun effacement tant que SecMet n'est
+    /// pas relancé, plutôt que des effacements hors du lot sans le dire
+    /// (audit de logique du 2026-12-08, M1).
+    static BROKEN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Lot devenu inutilisable : effacements bloqués, bandeau d'alerte.
+fn fail(error: &str) {
+    eprintln!("Lot : {error}");
+    BROKEN.with(|b| *b.borrow_mut() = Some(error.to_string()));
+    refresh_banner();
+}
+
+/// Message de blocage des effacements, si le lot ne peut plus être écrit.
+fn broken_text() -> Option<String> {
+    let error = BROKEN.with(|b| b.borrow().clone())?;
+    Some(trf(
+        "Lot inutilisable ({error}). Aucun effacement ne sera lancé : il ne serait \
+         pas enregistré au lot. Libérez de la place sur la partition de données si elle \
+         est pleine, puis relancez SecMet.",
+        &[("error", &error)],
+    ))
 }
 
 /// Lots : toujours sur la clé (dossier de données dédié), sinon sur
@@ -276,6 +299,9 @@ pub(super) fn banner(window: &ApplicationWindow) -> GtkBox {
 }
 
 fn banner_text() -> Option<String> {
+    if let Some(text) = broken_text() {
+        return Some(text);
+    }
     with_active(|lot| {
         let s = lot.state();
         let mut text = trf(
@@ -387,8 +413,62 @@ fn startup_lot(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
             on_done();
         }
         Ok(Some(mut lot)) => {
-            let interrupted = lot.mark_interrupted().unwrap_or_default();
-            show_resume_dialog(window, lot, interrupted.len(), on_done);
+            let id = lot.id().to_string();
+            let mut notices = Vec::new();
+            match lot.recover() {
+                Err(e) => {
+                    let e = trf(
+                        "lot {id} : reprise impossible : {error}",
+                        &[("id", &id), ("error", &e)],
+                    );
+                    fail(&e);
+                    show_error_dialog(window, &tr("Lot"), &broken_text().unwrap_or(e));
+                    on_done();
+                    return;
+                }
+                Ok(report) => {
+                    if report.discarded_bytes > 0 {
+                        notices.push(tr(
+                            "Dernière ligne du journal du lot incomplète (coupure pendant \
+                             son écriture) : retirée, et le retrait est consigné au journal.",
+                        ));
+                    }
+                    if report.replayed > 0 {
+                        notices.push(tr(
+                            "État du lot rattrapé sur son journal (une écriture avait été \
+                             refusée).",
+                        ));
+                    }
+                }
+            }
+            // Clôture ou abandon journalisés juste avant une coupure : le lot
+            // est archivé, il n'y a plus de lot en cours.
+            if lot.state().status != lot::LotStatus::Open {
+                let message = match lot.archive(&paths::archive_dir()) {
+                    Ok(archived) => trf(
+                        "Le lot {id} avait été clôturé ou abandonné juste avant l'arrêt de \
+                         SecMet : il est archivé ({path}).",
+                        &[("id", &id), ("path", &archived.display().to_string())],
+                    ),
+                    Err(e) => trf(
+                        "Le lot {id} avait été clôturé ou abandonné juste avant l'arrêt de \
+                         SecMet, mais son archivage a échoué : {error}",
+                        &[("id", &id), ("error", &e)],
+                    ),
+                };
+                show_error_dialog(window, &tr("Lot"), &message);
+                show_open_dialog(window, on_done);
+                return;
+            }
+            let interrupted = match lot.mark_interrupted() {
+                Ok(ids) => ids.len(),
+                Err(e) => {
+                    fail(&e);
+                    notices.push(broken_text().unwrap_or(e));
+                    0
+                }
+            };
+            show_resume_dialog(window, lot, interrupted, notices, on_done);
         }
         Ok(None) => show_open_dialog(window, on_done),
     }
@@ -489,6 +569,7 @@ fn show_resume_dialog(
     window: &ApplicationWindow,
     lot: Lot,
     interrupted: usize,
+    notices: Vec<String>,
     on_done: Box<dyn FnOnce()>,
 ) {
     let (dialog, content, buttons) = dialog_frame(window, &tr("Lot en cours"));
@@ -525,6 +606,11 @@ fn show_resume_dialog(
                  disques à refaire ou à consigner en échec.",
             ),
         };
+        let warn = note(&text);
+        warn.add_css_class("host-notice");
+        content.append(&warn);
+    }
+    for text in notices {
         let warn = note(&text);
         warn.add_css_class("host-notice");
         content.append(&warn);
@@ -648,10 +734,16 @@ pub(super) fn check_before_erase(
 }
 
 /// Au lancement effectif : écrit l'entrée machine dans le journal du lot
-/// (avant le premier bloc effacé).
-pub(super) fn register_start(disks: &[Disk]) {
+/// (avant le premier bloc effacé). Erreur : le lot ne peut pas être écrit,
+/// l'effacement ne doit pas être lancé (texte pour l'opérateur).
+pub(super) fn register_start(disks: &[Disk]) -> Result<(), String> {
+    if enabled() {
+        if let Some(text) = broken_text() {
+            return Err(text);
+        }
+    }
     if !is_active() {
-        return;
+        return Ok(());
     }
     let session_id = certificate::current_session()
         .map(|s| s.certificate_id)
@@ -665,12 +757,19 @@ pub(super) fn register_start(disks: &[Disk]) {
         }
         Ok::<u32, String>(id)
     });
-    match result {
-        Some(Ok(id)) => CURRENT_ENTRY.set(Some(id)),
-        Some(Err(e)) => eprintln!("Lot : enregistrement impossible : {e}"),
-        None => {}
-    }
+    let outcome = match result {
+        Some(Ok(id)) => {
+            CURRENT_ENTRY.set(Some(id));
+            Ok(())
+        }
+        Some(Err(e)) => {
+            fail(&e);
+            Err(broken_text().unwrap_or(e))
+        }
+        None => Ok(()),
+    };
     refresh_banner();
+    outcome
 }
 
 /// En fin de lancement : certificats de la machine (une page par disque,
@@ -709,7 +808,8 @@ pub(super) fn register_end(window: &ApplicationWindow, status: &Label, launched:
     let launched: Vec<String> = launched.to_vec();
     if this_launch.is_empty() {
         if let Some(Err(e)) = with_active(|lot| lot.finish_machine(entry, outcome, Vec::new())) {
-            eprintln!("Lot : {e}");
+            fail(&e);
+            show_error_dialog(window, &tr("Lot"), &broken_text().unwrap_or(e));
         }
         refresh_banner();
         return;
@@ -771,7 +871,13 @@ pub(super) fn register_end(window: &ApplicationWindow, status: &Label, launched:
                     ),
                 ],
             )),
-            (Err(e), _) | (_, Some(Err(e))) => {
+            (_, Some(Err(e))) => {
+                // Entrée non conclue : le lot ne suit plus les effacements.
+                status.set_text("");
+                fail(&e);
+                show_error_dialog(&window, &tr("Lot"), &broken_text().unwrap_or(e));
+            }
+            (Err(e), _) => {
                 status.set_text("");
                 show_error_dialog(
                     &window,

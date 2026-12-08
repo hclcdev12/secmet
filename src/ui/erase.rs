@@ -431,6 +431,19 @@ pub(super) fn launch_erase_operations_with_passes(
     }
     smart_auth_ok.set(true);
 
+    // Entrée du lot écrite avant tout effacement : un lot qui ne peut plus
+    // être écrit bloque le lancement (audit de logique du 2026-12-08, M1).
+    let disks_for_session: Vec<Disk> = selected_disks.iter().map(|(_, d)| d.clone()).collect();
+    certificate::ensure_session_for_disks(&disks_for_session);
+    if let Err(e) = super::lot_ui::register_start(&disks_for_session) {
+        show_error_dialog(&window, &tr("Lot"), &e);
+        global_status.set_markup("");
+        start_button.set_sensitive(true);
+        refresh_button.set_sensitive(true);
+        select_all_button.set_sensitive(true);
+        return;
+    }
+
     operations_active.set(true);
     // Installation d'une mise à jour bloquée jusqu'à la fin des effacements
     // (garde rendue avec `operations_active`, ou avec le minuteur de suivi).
@@ -442,9 +455,6 @@ pub(super) fn launch_erase_operations_with_passes(
 
     let selected_disk_names: Vec<String> =
         selected_disks.iter().map(|(_, d)| d.name.clone()).collect();
-    let disks_for_session: Vec<Disk> = selected_disks.iter().map(|(_, d)| d.clone()).collect();
-    certificate::ensure_session_for_disks(&disks_for_session);
-    super::lot_ui::register_start(&disks_for_session);
     pdf_button.set_sensitive(false);
     testdisk_button.set_sensitive(false);
 
@@ -999,9 +1009,12 @@ fn apply_condemnation(
     let name = disk.name.clone();
     let disks = std::slice::from_ref(disk);
     certificate::ensure_session_for_disks(disks);
+    if let Err(e) = super::lot_ui::register_start(disks) {
+        show_error_dialog(&ctx.window, &tr("Lot"), &e);
+        return;
+    }
     certificate::mark_disk_started(&name, disk);
     certificate::finish_disk_unrunnable(&name, reason, "destroy_required", &[code.to_string()]);
-    super::lot_ui::register_start(disks);
     logger::log_operation_start(std::slice::from_ref(&name));
     logger::log_disk_section_begin(&name, &disk.path, &disk_trace_subtitle(disk));
     logger::log_disk_condemned(&name, reason);

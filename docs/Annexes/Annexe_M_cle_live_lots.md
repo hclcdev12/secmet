@@ -92,6 +92,11 @@ La variable **`SECMET_DATA_DIR`** (chemin absolu, renseignée par la session liv
 - `journal.ndjson` ne fait que croître : une ligne par événement, écrite puis forcée sur le support (`fsync`) avant de poursuivre.
 - Chaque entrée contient l'empreinte SHA-256 de la précédente : supprimer ou modifier une entrée casse la chaîne.
 - `lot.json`, les PDF et les attestations sont écrits dans un fichier temporaire, forcés sur le support, puis renommés (et le dossier forcé à son tour) : un fichier est soit absent, soit complet. L'export actuel procède déjà par fichier temporaire et renommage.
+- Le journal fait foi (depuis la 0.6.8, audit de logique du 2026-12-08, M1) : chaque opération écrit sa ligne au journal, puis l'applique à l'état et réécrit `lot.json`, qui retient le numéro de la dernière ligne qu'il reflète (`journal_seq`). Au démarrage, avant toute écriture, la reprise :
+  - rejoue les lignes que `lot.json` ne reflète pas encore (écriture de `lot.json` refusée après celle du journal, partition pleine ou coupure) : une machine conclue le reste, aucun numéro d'entrée n'est réutilisé, une clôture ou un abandon journalisés font archiver le lot ;
+  - retire une dernière ligne incomplète (coupure pendant son écriture ; `lot.json` ne l'avait jamais prise en compte) et consigne ce retrait au journal (`journal_repaired`, octets retirés et leur empreinte) ; une ligne complète dont seule la fin de ligne manque est gardée ;
+  - refuse une rupture de la chaîne ailleurs (altération) ou un `lot.json` en avance sur le journal.
+- Un lot qui ne peut plus être écrit (journal ou `lot.json` refusés, reprise impossible) bloque tout effacement jusqu'à la relance de SecMet, avec un bandeau et un message : un effacement lancé quand même ne serait pas enregistré au lot. Jusqu'à la 0.6.7, l'erreur n'allait qu'à la sortie d'erreur et les effacements continuaient hors du lot.
 
 ## M.5 Clôture et compilation
 
@@ -190,6 +195,7 @@ Scénarios de recette de la clé et des lots ; ils sont repris et complétés da
 | Démarrage de la clé sur 4 à 5 modèles de laptops, Secure Boot actif | SecMet s'ouvre, disque interne listé, clé USB INDISPONIBLE |
 | Lot de 3 laptops, extinction entre chaque | Au démarrage, proposition de continuer le lot ; 3 entrées terminées |
 | Coupure d'alimentation pendant un effacement | Entrée signalée interrompue au démarrage suivant ; lot intact |
+| Coupure pendant l'écriture du journal, ou partition de données pleine | Reprise au démarrage suivant : dernière ligne incomplète retirée (retrait journalisé), `lot.json` rattrapé sur le journal ; tant que le lot ne peut pas être écrit, aucun effacement n'est lancé |
 | Horloge du BIOS en 2000 | Date refusée, confirmation demandée, réserve sur le certificat |
 | Même laptop traité deux fois | Proposition de remplacer l'entrée ; ancienne entrée « remplacée » |
 | Clôture | PDF groupé avec « Machines traitées : 3 » et séries par ligne ; manifeste valide avec `secmet-verify` |

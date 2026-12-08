@@ -493,6 +493,13 @@ pub struct LotState {
     pub entries: Vec<MachineEntry>,
     /// Prochain numéro d'entrée.
     pub next_entry_id: u32,
+    /// Dernière ligne du journal reflétée par cet état. Chaque opération
+    /// écrit le journal puis `lot.json` : si la seconde écriture échoue
+    /// (partition pleine, coupure), la reprise rejoue les lignes en retard
+    /// (audit de logique du 2026-12-08, M1). Absent : lot d'une version
+    /// antérieure, rien n'est rejoué.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub journal_seq: Option<u64>,
 }
 
 /// Événement du journal.
@@ -567,6 +574,15 @@ pub enum Event {
     LotAbandoned {
         /// Entrées (hors remplacées) présentes au moment de l'abandon.
         entries: u32,
+    },
+    /// Dernière ligne du journal incomplète (coupure pendant son écriture)
+    /// retirée à la reprise. L'état du lot ne l'avait jamais prise en
+    /// compte : `lot.json` n'est écrit qu'après une ligne complète.
+    JournalRepaired {
+        /// Octets retirés.
+        discarded_bytes: u64,
+        /// SHA-256 des octets retirés (trace).
+        discarded_sha256: String,
     },
 }
 
@@ -744,14 +760,16 @@ impl Lot {
             scope,
             entries: Vec::new(),
             next_entry_id: 1,
+            journal_seq: None,
         };
-        let lot = Lot { dir, state };
-        lot.append(Event::LotOpened {
+        let mut lot = Lot { dir, state };
+        let line = lot.append(Event::LotOpened {
             operator: lot.state.operator.clone(),
             reference: lot.state.reference.clone(),
             software: software.to_string(),
             scope,
         })?;
+        lot.state.journal_seq = Some(line.seq);
         lot.save()?;
         Ok(lot)
     }
@@ -925,41 +943,20 @@ impl Lot {
     ) -> Result<u32, String> {
         self.ensure_open()?;
         let id = self.state.next_entry_id;
-        self.state.next_entry_id += 1;
-        self.append(Event::MachineStarted {
+        self.record(Event::MachineStarted {
             entry: id,
-            machine: machine.clone(),
-            disks: disks.clone(),
-            session_id: session_id.to_string(),
-        })?;
-        self.state.entries.push(MachineEntry {
-            id,
             machine,
             disks,
             session_id: session_id.to_string(),
-            started_at: now_stamp(),
-            finished_at: None,
-            status: EntryStatus::InProgress,
-            certificates: Vec::new(),
-            replaced_by: None,
-        });
-        self.save()?;
+        })?;
         Ok(id)
     }
 
     /// Marque `old` comme remplacée par `by`.
     pub fn replace(&mut self, old: u32, by: u32) -> Result<(), String> {
         self.ensure_open()?;
-        let entry = self
-            .state
-            .entries
-            .iter_mut()
-            .find(|e| e.id == old)
-            .ok_or_else(|| format!("entrée {old} inconnue"))?;
-        entry.status = EntryStatus::Replaced;
-        entry.replaced_by = Some(by);
-        self.append(Event::MachineReplaced { entry: old, by })?;
-        self.save()
+        self.entry(old)?;
+        self.record(Event::MachineReplaced { entry: old, by })
     }
 
     /// Conclut une machine (`Finished` ou `Failed`) avec ses certificats.
@@ -973,21 +970,12 @@ impl Lot {
         if !matches!(status, EntryStatus::Finished | EntryStatus::Failed) {
             return Err("statut de fin attendu : finished ou failed".into());
         }
-        let entry = self
-            .state
-            .entries
-            .iter_mut()
-            .find(|e| e.id == id)
-            .ok_or_else(|| format!("entrée {id} inconnue"))?;
-        entry.status = status;
-        entry.finished_at = Some(now_stamp());
-        entry.certificates = certificates.clone();
-        self.append(Event::MachineFinished {
+        self.entry(id)?;
+        self.record(Event::MachineFinished {
             entry: id,
             status,
             certificates,
-        })?;
-        self.save()
+        })
     }
 
     /// Remplace l'empreinte d'un certificat régénéré après enregistrement
@@ -999,28 +987,23 @@ impl Lot {
         sha256: &str,
     ) -> Result<(), String> {
         self.ensure_open()?;
-        let entry = self
-            .state
-            .entries
-            .iter_mut()
-            .find(|e| e.id == id)
-            .ok_or_else(|| format!("entrée {id} inconnue"))?;
-        let cert = entry
+        let previous_sha256 = self
+            .entry(id)?
             .certificates
-            .iter_mut()
+            .iter()
             .find(|c| c.certificate_id == certificate_id)
-            .ok_or_else(|| format!("certificat {certificate_id} inconnu de l'entrée {id}"))?;
-        if cert.sha256 == sha256 {
+            .ok_or_else(|| format!("certificat {certificate_id} inconnu de l'entrée {id}"))?
+            .sha256
+            .clone();
+        if previous_sha256 == sha256 {
             return Ok(());
         }
-        let previous_sha256 = std::mem::replace(&mut cert.sha256, sha256.to_string());
-        self.append(Event::CertificateUpdated {
+        self.record(Event::CertificateUpdated {
             entry: id,
             certificate_id: certificate_id.to_string(),
             previous_sha256,
             certificate_sha256: sha256.to_string(),
-        })?;
-        self.save()
+        })
     }
 
     /// Au démarrage : les entrées restées « en cours » passent à
@@ -1038,13 +1021,8 @@ impl Lot {
         }
         self.ensure_open()?;
         for id in &ids {
-            self.append(Event::MachineInterrupted { entry: *id })?;
-            if let Some(e) = self.state.entries.iter_mut().find(|e| e.id == *id) {
-                e.status = EntryStatus::Interrupted;
-                e.finished_at = Some(now_stamp());
-            }
+            self.record(Event::MachineInterrupted { entry: *id })?;
         }
-        self.save()?;
         Ok(ids)
     }
 
@@ -1071,13 +1049,10 @@ impl Lot {
     pub fn close(&mut self, manifest_sha256: &str) -> Result<(), String> {
         self.ensure_open()?;
         let certificates = u32::try_from(self.certificates().len()).unwrap_or(u32::MAX);
-        self.append(Event::LotClosed {
+        self.record(Event::LotClosed {
             certificates,
             manifest_sha256: manifest_sha256.to_string(),
-        })?;
-        self.state.status = LotStatus::Closed;
-        self.state.closed_at = Some(now_stamp());
-        self.save()
+        })
     }
 
     /// Abandon d'un lot sans certificat : journalisé, plus aucune écriture
@@ -1103,12 +1078,9 @@ impl Lot {
             .iter()
             .filter(|e| e.status != EntryStatus::Replaced)
             .count();
-        self.append(Event::LotAbandoned {
+        self.record(Event::LotAbandoned {
             entries: u32::try_from(entries).unwrap_or(u32::MAX),
-        })?;
-        self.state.status = LotStatus::Abandoned;
-        self.state.closed_at = Some(now_stamp());
-        self.save()
+        })
     }
 
     /// Déplace un lot clôturé ou abandonné sous `archive_root` (même
@@ -1125,7 +1097,106 @@ impl Lot {
         Ok(target)
     }
 
-    fn append(&self, event: Event) -> Result<(), String> {
+    /// Entrée `id`.
+    fn entry(&self, id: u32) -> Result<&MachineEntry, String> {
+        self.state
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| format!("entrée {id} inconnue"))
+    }
+
+    /// Écrit `event` au journal, puis l'applique à l'état et enregistre
+    /// `lot.json`. Journal refusé : rien ne change. `lot.json` refusé :
+    /// l'état en mémoire suit le journal (référence) et l'erreur remonte ;
+    /// la reprise du prochain démarrage rattrape `lot.json`.
+    fn record(&mut self, event: Event) -> Result<(), String> {
+        let line = self.append(event)?;
+        apply(&mut self.state, &line)?;
+        self.state.journal_seq = Some(line.seq);
+        self.save()
+    }
+
+    /// Reprise au démarrage d'un lot ouvert, avant toute écriture :
+    /// - dernière ligne du journal sans fin de ligne : complète (seule la
+    ///   fin de ligne manque), elle est gardée ; incomplète (coupure pendant
+    ///   son écriture), elle est retirée et le retrait est journalisé ;
+    /// - lignes du journal que `lot.json` ne reflète pas encore (écriture de
+    ///   `lot.json` refusée après celle du journal) : rejouées.
+    ///
+    /// Une rupture ailleurs dans le journal reste une erreur (altération).
+    /// Le lot peut en sortir clôturé ou abandonné (coupure juste après).
+    pub fn recover(&mut self) -> Result<Recovery, String> {
+        let path = self.dir.join(JOURNAL_FILE);
+        let mut bytes = fs::read(&path).map_err(|e| format!("{} : {e}", path.display()))?;
+        let mut report = Recovery::default();
+        let cut = match bytes.last() {
+            None | Some(b'\n') => bytes.len(),
+            Some(_) => bytes.iter().rposition(|b| *b == b'\n').map_or(0, |p| p + 1),
+        };
+        let mut discarded: Vec<u8> = Vec::new();
+        if cut < bytes.len() {
+            let tail = &bytes[cut..];
+            if serde_json::from_slice::<JournalLine>(tail).is_ok() {
+                // Seule la fin de ligne manque : rétablie, la chaîne
+                // vérifie ensuite la ligne.
+                let mut file = OpenOptions::new()
+                    .append(true)
+                    .open(&path)
+                    .map_err(|e| format!("{} : {e}", path.display()))?;
+                file.write_all(b"\n")
+                    .and_then(|()| file.sync_all())
+                    .map_err(|e| format!("{} : {e}", path.display()))?;
+                bytes.push(b'\n');
+            } else {
+                discarded = tail.to_vec();
+                bytes.truncate(cut);
+            }
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|e| format!("{} : {e}", path.display()))?;
+        let lines = parse_journal(text)?;
+        let last = lines.last().map_or(0, |l| l.seq);
+        if let Some(seq) = self.state.journal_seq {
+            if seq > last {
+                return Err(format!(
+                    "{} : lot.json reflète la ligne {seq}, le journal s'arrête à {last}",
+                    path.display()
+                ));
+            }
+            for line in lines.iter().filter(|l| l.seq > seq) {
+                apply(&mut self.state, line)
+                    .map_err(|e| format!("journal ligne {} : {e}", line.seq))?;
+                report.replayed += 1;
+            }
+            if report.replayed > 0 {
+                self.state.journal_seq = Some(last);
+                self.save()?;
+            }
+        }
+        if !discarded.is_empty() {
+            if self.state.status != LotStatus::Open {
+                return Err(format!(
+                    "{} : ligne incomplète après la fin du lot",
+                    path.display()
+                ));
+            }
+            let file = OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .map_err(|e| format!("{} : {e}", path.display()))?;
+            file.set_len(cut as u64)
+                .and_then(|()| file.sync_all())
+                .map_err(|e| format!("{} : {e}", path.display()))?;
+            report.discarded_bytes = discarded.len() as u64;
+            self.record(Event::JournalRepaired {
+                discarded_bytes: report.discarded_bytes,
+                discarded_sha256: sha256_hex(&discarded),
+            })?;
+        }
+        Ok(report)
+    }
+
+    fn append(&self, event: Event) -> Result<JournalLine, String> {
         let path = self.dir.join(JOURNAL_FILE);
         let (seq, prev) = match read_journal(&path) {
             Ok(lines) => lines
@@ -1156,7 +1227,8 @@ impl Lot {
             .map_err(|e| format!("{} : {e}", path.display()))?;
         file.write_all(text.as_bytes())
             .and_then(|()| file.sync_all())
-            .map_err(|e| format!("{} : {e}", path.display()))
+            .map_err(|e| format!("{} : {e}", path.display()))?;
+        Ok(line)
     }
 
     fn save(&self) -> Result<(), String> {
@@ -1170,6 +1242,101 @@ impl Lot {
 /// recalculée identique. Erreur à la première rupture.
 pub fn read_journal(path: &Path) -> Result<Vec<JournalLine>, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    parse_journal(&text)
+}
+
+/// Bilan de [`Lot::recover`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Recovery {
+    /// Lignes du journal rejouées dans `lot.json`.
+    pub replayed: usize,
+    /// Octets d'une dernière ligne incomplète retirés (0 : aucun).
+    pub discarded_bytes: u64,
+}
+
+/// Effet d'une ligne du journal sur l'état : seule transition de l'état,
+/// en direct comme à la reprise (mêmes horodatages : ceux de la ligne).
+fn apply(state: &mut LotState, line: &JournalLine) -> Result<(), String> {
+    fn entry(state: &mut LotState, id: u32) -> Result<&mut MachineEntry, String> {
+        state
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or_else(|| format!("entrée {id} inconnue"))
+    }
+    let at = line.at.clone();
+    match &line.event {
+        Event::LotOpened { .. } | Event::JournalRepaired { .. } => {}
+        Event::MachineStarted {
+            entry: id,
+            machine,
+            disks,
+            session_id,
+        } => {
+            if state.entries.iter().any(|e| e.id == *id) {
+                return Err(format!("entrée {id} déjà présente"));
+            }
+            state.next_entry_id = state.next_entry_id.max(id.saturating_add(1));
+            state.entries.push(MachineEntry {
+                id: *id,
+                machine: machine.clone(),
+                disks: disks.clone(),
+                session_id: session_id.clone(),
+                started_at: at,
+                finished_at: None,
+                status: EntryStatus::InProgress,
+                certificates: Vec::new(),
+                replaced_by: None,
+            });
+        }
+        Event::MachineFinished {
+            entry: id,
+            status,
+            certificates,
+        } => {
+            let e = entry(state, *id)?;
+            e.status = *status;
+            e.finished_at = Some(at);
+            e.certificates = certificates.clone();
+        }
+        Event::MachineInterrupted { entry: id } => {
+            let e = entry(state, *id)?;
+            e.status = EntryStatus::Interrupted;
+            e.finished_at = Some(at);
+        }
+        Event::CertificateUpdated {
+            entry: id,
+            certificate_id,
+            certificate_sha256,
+            ..
+        } => {
+            let e = entry(state, *id)?;
+            let cert = e
+                .certificates
+                .iter_mut()
+                .find(|c| &c.certificate_id == certificate_id)
+                .ok_or_else(|| format!("certificat {certificate_id} inconnu de l'entrée {id}"))?;
+            cert.sha256 = certificate_sha256.clone();
+        }
+        Event::MachineReplaced { entry: id, by } => {
+            let e = entry(state, *id)?;
+            e.status = EntryStatus::Replaced;
+            e.replaced_by = Some(*by);
+        }
+        Event::LotClosed { .. } => {
+            state.status = LotStatus::Closed;
+            state.closed_at = Some(at);
+        }
+        Event::LotAbandoned { .. } => {
+            state.status = LotStatus::Abandoned;
+            state.closed_at = Some(at);
+        }
+    }
+    Ok(())
+}
+
+/// Vérifie la chaîne d'un journal déjà lu (voir [`read_journal`]).
+fn parse_journal(text: &str) -> Result<Vec<JournalLine>, String> {
     let mut lines = Vec::new();
     let mut prev = GENESIS.to_string();
     for (n, raw) in text.lines().enumerate() {
@@ -1684,6 +1851,157 @@ mod tests {
             .unwrap();
         assert!(m.find_previous(&bench, &[disk("D7")]).is_some());
         assert_eq!(m.units_count(), 1);
+    }
+
+    /// Coupure pendant l'écriture d'une ligne : retirée à la reprise, le
+    /// retrait journalisé, la chaîne intacte, le lot utilisable (M1).
+    #[test]
+    fn truncated_last_line_is_repaired_and_journaled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lot = Lot::open(tmp.path(), "Jean", "", "secmet", LotScope::Machines).unwrap();
+        let e = lot
+            .start_machine(machine("PC1"), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        let path = lot.dir().join(JOURNAL_FILE);
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"{\"seq\":3,\"at\":\"2026-12-08 1").unwrap();
+        drop(f);
+        assert!(read_journal(&path).is_err());
+
+        let mut lot = Lot::load(lot.dir()).unwrap();
+        let report = lot.recover().unwrap();
+        assert_eq!(report.discarded_bytes, 27);
+        assert_eq!(report.replayed, 0);
+        let lines = read_journal(&path).unwrap();
+        assert_eq!(lines.len(), 3);
+        assert!(matches!(
+            lines[2].event,
+            Event::JournalRepaired {
+                discarded_bytes: 27,
+                ..
+            }
+        ));
+        lot.finish_machine(e, EntryStatus::Finished, vec![cert("C1")])
+            .unwrap();
+        assert_eq!(read_journal(&path).unwrap().len(), 4);
+        assert_eq!(Lot::load(lot.dir()).unwrap().state().journal_seq, Some(4));
+    }
+
+    /// Ligne complète dont seule la fin de ligne manque : gardée.
+    #[test]
+    fn complete_last_line_without_newline_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lot = Lot::open(tmp.path(), "Jean", "", "secmet", LotScope::Machines).unwrap();
+        lot.start_machine(machine("PC1"), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        let path = lot.dir().join(JOURNAL_FILE);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.trim_end_matches('\n')).unwrap();
+        let mut lot = Lot::load(lot.dir()).unwrap();
+        assert_eq!(lot.recover().unwrap(), Recovery::default());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+
+    /// `lot.json` en retard sur le journal (écriture refusée après celle du
+    /// journal) : les lignes manquantes sont rejouées, aucun numéro
+    /// d'entrée n'est réutilisé, une machine conclue le reste (M1).
+    #[test]
+    fn lot_json_behind_the_journal_is_replayed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lot = Lot::open(tmp.path(), "Jean", "", "secmet", LotScope::Machines).unwrap();
+        let a = lot
+            .start_machine(machine("PC1"), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        let stale = fs::read(lot.dir().join(LOT_FILE)).unwrap();
+        lot.finish_machine(a, EntryStatus::Finished, vec![cert("C1")])
+            .unwrap();
+        let b = lot
+            .start_machine(machine("PC2"), vec![disk("D2")], "SEC-2")
+            .unwrap();
+        lot.replace(a, b).unwrap();
+        let expected = Lot::load(lot.dir()).unwrap().state().clone();
+        fs::write(lot.dir().join(LOT_FILE), &stale).unwrap();
+
+        let mut lot = Lot::load(lot.dir()).unwrap();
+        assert_eq!(lot.state().entries.len(), 1);
+        let report = lot.recover().unwrap();
+        assert_eq!(report.replayed, 3);
+        assert_eq!(lot.state(), &expected);
+        assert_eq!(Lot::load(lot.dir()).unwrap().state(), &expected);
+        // Reprise sans retard : rien ne change.
+        assert_eq!(lot.recover().unwrap(), Recovery::default());
+        assert!(lot.mark_interrupted().unwrap() == vec![b]);
+        let c = lot
+            .start_machine(machine("PC3"), vec![disk("D3")], "SEC-3")
+            .unwrap();
+        assert_eq!(c, 3);
+    }
+
+    /// Clôture journalisée mais `lot.json` resté ouvert : le lot repris est
+    /// clôturé, plus aucune écriture.
+    #[test]
+    fn a_journaled_closure_is_replayed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lot = Lot::open(tmp.path(), "Jean", "", "secmet", LotScope::Machines).unwrap();
+        let a = lot
+            .start_machine(machine("PC1"), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        lot.finish_machine(a, EntryStatus::Finished, vec![cert("C1")])
+            .unwrap();
+        let stale = fs::read(lot.dir().join(LOT_FILE)).unwrap();
+        lot.close(&"cd".repeat(32)).unwrap();
+        fs::write(lot.dir().join(LOT_FILE), &stale).unwrap();
+        let mut lot = Lot::load(lot.dir()).unwrap();
+        assert_eq!(lot.state().status, LotStatus::Open);
+        assert_eq!(lot.recover().unwrap().replayed, 1);
+        assert_eq!(lot.state().status, LotStatus::Closed);
+        assert!(lot.mark_interrupted().is_ok());
+        assert!(lot.start_machine(machine("PC2"), vec![], "S").is_err());
+    }
+
+    /// Altération au milieu du journal, ou `lot.json` en avance : la reprise
+    /// refuse, rien n'est écrit.
+    #[test]
+    fn recovery_refuses_a_broken_chain_or_a_state_ahead() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lot = Lot::open(tmp.path(), "Jean", "", "secmet", LotScope::Machines).unwrap();
+        lot.start_machine(machine("PC1"), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        let path = lot.dir().join(JOURNAL_FILE);
+        let original = fs::read_to_string(&path).unwrap();
+        fs::write(&path, original.replace("\"Jean\"", "\"Paul\"")).unwrap();
+        let mut broken = Lot::load(lot.dir()).unwrap();
+        assert!(broken.recover().unwrap_err().contains("empreinte altérée"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("\"Jean\"", "\"Paul\"")
+        );
+
+        fs::write(&path, &original).unwrap();
+        let mut ahead = Lot::load(lot.dir()).unwrap();
+        ahead.state.journal_seq = Some(9);
+        assert!(ahead.recover().unwrap_err().contains("s'arrête à 2"));
+    }
+
+    /// Lot d'une version antérieure (sans `journal_seq`) : rien de rejoué.
+    #[test]
+    fn a_legacy_lot_is_not_replayed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lot = Lot::open(tmp.path(), "Jean", "", "secmet", LotScope::Machines).unwrap();
+        lot.start_machine(machine("PC1"), vec![disk("D1")], "SEC-1")
+            .unwrap();
+        let json = fs::read_to_string(lot.dir().join(LOT_FILE)).unwrap();
+        assert!(json.contains("\"journal_seq\": 2"));
+        let legacy: String = json
+            .lines()
+            .filter(|l| !l.contains("journal_seq"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("\"next_entry_id\": 2,", "\"next_entry_id\": 2");
+        fs::write(lot.dir().join(LOT_FILE), legacy).unwrap();
+        let mut lot = Lot::load(lot.dir()).unwrap();
+        assert_eq!(lot.state().journal_seq, None);
+        assert_eq!(lot.recover().unwrap(), Recovery::default());
     }
 
     #[test]

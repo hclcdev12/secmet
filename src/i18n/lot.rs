@@ -127,6 +127,36 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Could not record in the batch: {error}",
         "Erfassung in der Charge nicht möglich: {error}",
     ),
+    (
+        "Lot inutilisable ({error}). Aucun effacement ne sera lancé : il ne serait pas enregistré au lot. Libérez de la place sur la partition de données si elle est pleine, puis relancez SecMet.",
+        "Batch unusable ({error}). No erasure will be started: it would not be recorded in the batch. Free some space on the data partition if it is full, then restart SecMet.",
+        "Charge nicht verwendbar ({error}). Es wird keine Löschung gestartet: Sie würde nicht in der Charge erfasst. Geben Sie Platz auf der Datenpartition frei, falls sie voll ist, und starten Sie SecMet neu.",
+    ),
+    (
+        "lot {id} : reprise impossible : {error}",
+        "batch {id}: cannot be resumed: {error}",
+        "Charge {id}: Wiederaufnahme nicht möglich: {error}",
+    ),
+    (
+        "Dernière ligne du journal du lot incomplète (coupure pendant son écriture) : retirée, et le retrait est consigné au journal.",
+        "Last line of the batch journal incomplete (power loss while it was written): removed, and the removal is recorded in the journal.",
+        "Letzte Zeile des Chargenjournals unvollständig (Stromausfall beim Schreiben): entfernt, die Entfernung ist im Journal vermerkt.",
+    ),
+    (
+        "État du lot rattrapé sur son journal (une écriture avait été refusée).",
+        "Batch state brought up to date from its journal (a write had been refused).",
+        "Chargenstatus anhand des Journals nachgeführt (ein Schreibvorgang war abgelehnt worden).",
+    ),
+    (
+        "Le lot {id} avait été clôturé ou abandonné juste avant l'arrêt de SecMet : il est archivé ({path}).",
+        "Batch {id} had been closed or abandoned just before SecMet stopped: it is archived ({path}).",
+        "Charge {id} war kurz vor dem Beenden von SecMet abgeschlossen oder aufgegeben worden: Sie ist archiviert ({path}).",
+    ),
+    (
+        "Le lot {id} avait été clôturé ou abandonné juste avant l'arrêt de SecMet, mais son archivage a échoué : {error}",
+        "Batch {id} had been closed or abandoned just before SecMet stopped, but archiving it failed: {error}",
+        "Charge {id} war kurz vor dem Beenden von SecMet abgeschlossen oder aufgegeben worden, die Archivierung ist jedoch fehlgeschlagen: {error}",
+    ),
     ("Clôturer le lot", "Close the batch", "Charge abschließen"),
     (
         "Lot {id} : {units}, {certificates}, {failed} en échec, {interrupted}.\n\nLa clôture produit le certificat groupé et le manifeste signé, copie les livrables sur la partition d'export si elle est présente, puis archive le lot. Plus rien ne pourra y être ajouté.",
