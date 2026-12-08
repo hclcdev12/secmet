@@ -3149,6 +3149,7 @@ name = "secmet-helper"
 version = "0.6.7"
 dependencies = [
  "libc",
+ "secmet-attest",
  "secmet-core",
  "secmet-device",
  "serde",
