@@ -97,7 +97,11 @@ fn map_event(event: Event) -> Option<EraseEvent> {
     }
 }
 
-fn run_job(disk_name: String, passes: u8, tx: EventSender) {
+/// Motif d'échec : le disque relu au lancement n'est pas celui de la liste.
+const DISK_CHANGED: &str = "disk_changed";
+
+fn run_job(expected: Disk, passes: u8, tx: EventSender) {
+    let disk_name = expected.name.clone();
     let send = |event: EraseEvent| {
         let _ = tx.send((disk_name.clone(), event));
     };
@@ -120,6 +124,31 @@ fn run_job(disk_name: String, passes: u8, tx: EventSender) {
             return;
         }
     };
+    // Disque échangé sous le même nom depuis l'affichage de la liste : rien
+    // n'est lancé, sinon le certificat porterait l'identité de l'ancien.
+    if !expected.same_disk_as(&scan) {
+        let shown = if expected.serial.trim().is_empty() {
+            tr("inconnu")
+        } else {
+            expected.serial.clone()
+        };
+        let found = if scan.identity.serial.trim().is_empty() {
+            tr("inconnu")
+        } else {
+            scan.identity.serial.clone()
+        };
+        send(EraseEvent::Failed(
+            CallError {
+                kind: DISK_CHANGED.into(),
+                message: trf(
+                    "Le disque {disk} a changé depuis l'affichage de la liste (numéro de série affiché : {shown}, trouvé : {found}). Rien n'a été effacé. Rafraîchissez la liste, vérifiez le disque puis relancez.",
+                    &[("disk", &disk_name), ("shown", &shown), ("found", &found)],
+                ),
+            },
+            Vec::new(),
+        ));
+        return;
+    }
     match scan.verdict.state.as_str() {
         "ready" => {}
         state => {
@@ -546,9 +575,9 @@ pub(super) fn launch_erase_operations_with_passes(
                     testdisk_summary: None,
                 });
             set_status_badge(&status_badge, &tr("EN COURS"), "status-running");
-            let name = disk_name_for_start.clone();
+            let expected = disk_for_cert.clone();
             let tx = tx_for_disk.clone();
-            std::thread::spawn(move || run_job(name, hdd_passes, tx));
+            std::thread::spawn(move || run_job(expected, hdd_passes, tx));
             glib::ControlFlow::Break
         });
     }
@@ -788,12 +817,18 @@ pub(super) fn launch_erase_operations_with_passes(
                     };
                     set_status_badge(&widget.status_badge, &badge, "status-failed");
                     let (disposition, codes) = unrunnable_disposition(&reasons);
-                    certificate::finish_disk_unrunnable(
-                        &disk_name,
-                        &error.message,
-                        disposition,
-                        &codes,
-                    );
+                    if error.kind == DISK_CHANGED {
+                        // Le disque affiché n'a pas été touché : aucun
+                        // certificat à son nom pour ce lancement.
+                        certificate::forget_disk_start(&disk_name);
+                    } else {
+                        certificate::finish_disk_unrunnable(
+                            &disk_name,
+                            &error.message,
+                            disposition,
+                            &codes,
+                        );
+                    }
                     logger::log_erase_failed(&disk_name, &error.message);
                     logger::log_disk_result(&disk_name, false, &error.message);
                     update_job_state(&job_states_clone, &disk_name, state, &error.message);
@@ -880,7 +915,11 @@ pub(super) fn launch_erase_operations_with_passes(
                 certificate::attach_session_log(log_path.display().to_string());
             }
             certificate::finalize_session();
-            super::lot_ui::register_end(&window_clone, &global_status_clone);
+            super::lot_ui::register_end(
+                &window_clone,
+                &global_status_clone,
+                &selected_disk_names_for_end,
+            );
             update_pdf_button_state(&pdf_button_clone);
             update_testdisk_button_state(
                 &testdisk_button_clone,
@@ -971,7 +1010,7 @@ fn apply_condemnation(
         certificate::attach_session_log(log_path.display().to_string());
     }
     certificate::finalize_session();
-    super::lot_ui::register_end(&ctx.window, &ctx.global_status);
+    super::lot_ui::register_end(&ctx.window, &ctx.global_status, std::slice::from_ref(&name));
 
     set_status_badge(&widget.status_badge, &tr("À DÉTRUIRE"), "status-failed");
     widget.condemn_button.set_visible(false);

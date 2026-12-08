@@ -404,7 +404,7 @@ pub(crate) fn attestation_from_record(
     }
     Attestation {
         version: SCHEMA_VERSION,
-        certificate_id: disk_certificate_id(&session.certificate_id, &rec.disk_name),
+        certificate_id: disk_certificate_id(&session.certificate_id, &rec.disk_name, rec.attempt),
         session_id: session.certificate_id.clone(),
         issued_at: report_date.to_string(),
         operator: operator_name.to_string(),

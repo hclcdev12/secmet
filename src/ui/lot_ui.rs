@@ -164,6 +164,7 @@ fn stale_certificates(lot: &Lot) -> Result<Vec<StaleCertificate>, String> {
             }
             let same_origin = envelope.payload.certificate_id == r.certificate_id
                 && envelope.payload.session_id == entry.session_id
+                && same_disk_as_entry(&envelope.payload.disk, &entry.disks)
                 && secmet_attest::sign::verify(&envelope, &trusted)
                     .map(|v| v.trusted)
                     .unwrap_or(false);
@@ -182,6 +183,18 @@ fn stale_certificates(lot: &Lot) -> Result<Vec<StaleCertificate>, String> {
         }
     }
     Ok(stale)
+}
+
+/// Le certificat régénéré décrit-il un disque de l'entrée ? Même nœud et,
+/// si l'entrée en a relevé un, même numéro de série : un autre disque passé
+/// sous le même nom ne remplace jamais le certificat du premier.
+fn same_disk_as_entry(
+    disk: &secmet_attest::model::DiskFacts,
+    entry_disks: &[lot::DiskIdentity],
+) -> bool {
+    entry_disks
+        .iter()
+        .any(|d| d.name == disk.name && (d.serial.trim().is_empty() || d.serial == disk.serial))
 }
 
 /// Un lot est ouvert dans cette session.
@@ -660,9 +673,11 @@ pub(super) fn register_start(disks: &[Disk]) {
     refresh_banner();
 }
 
-/// En fin de session : certificats de la machine (une page par disque,
-/// opérateur du lot) dans le dossier du lot, puis entrée conclue.
-pub(super) fn register_end(window: &ApplicationWindow, status: &Label) {
+/// En fin de lancement : certificats de la machine (une page par disque,
+/// opérateur du lot) dans le dossier du lot, puis entrée conclue avec les
+/// certificats des seuls disques de ce lancement (`launched`) : une relance
+/// ne rattache pas une seconde fois les disques d'un lancement précédent.
+pub(super) fn register_end(window: &ApplicationWindow, status: &Label, launched: &[String]) {
     let Some(entry) = CURRENT_ENTRY.take() else {
         return;
     };
@@ -680,13 +695,19 @@ pub(super) fn register_end(window: &ApplicationWindow, status: &Label) {
         .filter(|d| d.is_finished())
         .map(|d| d.disk_name.clone())
         .collect();
-    let all_ok = !finished.is_empty() && session.disks.iter().all(|d| d.is_success());
+    let this_launch: Vec<&certificate::DiskOperationRecord> = session
+        .disks
+        .iter()
+        .filter(|d| d.is_finished() && launched.contains(&d.disk_name))
+        .collect();
+    let all_ok = !this_launch.is_empty() && this_launch.iter().all(|d| d.is_success());
     let outcome = if all_ok {
         EntryStatus::Finished
     } else {
         EntryStatus::Failed
     };
-    if finished.is_empty() {
+    let launched: Vec<String> = launched.to_vec();
+    if this_launch.is_empty() {
         if let Some(Err(e)) = with_active(|lot| lot.finish_machine(entry, outcome, Vec::new())) {
             eprintln!("Lot : {e}");
         }
@@ -719,6 +740,7 @@ pub(super) fn register_end(window: &ApplicationWindow, status: &Label) {
             Ok(exported) => exported
                 .signed
                 .iter()
+                .filter(|s| launched.contains(&s.payload.disk.name))
                 .filter_map(|s| {
                     Some(CertificateRef {
                         certificate_id: s.payload.certificate_id.clone(),
@@ -1322,4 +1344,37 @@ fn show_closed_dialog(
         ok.connect_clicked(move |_| dialog.close());
     }
     dialog.present();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_regenerated_certificate_must_describe_a_disk_of_the_entry() {
+        let entry = vec![DiskIdentity {
+            name: "sdb".into(),
+            model: "M".into(),
+            serial: "SN-A".into(),
+            size_bytes: None,
+        }];
+        let mut facts = secmet_attest::model::DiskFacts {
+            name: "sdb".into(),
+            serial: "SN-A".into(),
+            ..Default::default()
+        };
+        assert!(same_disk_as_entry(&facts, &entry));
+        // Un autre disque passé sous le même nom.
+        facts.serial = "SN-B".into();
+        assert!(!same_disk_as_entry(&facts, &entry));
+        facts.serial = "SN-A".into();
+        facts.name = "sdc".into();
+        assert!(!same_disk_as_entry(&facts, &entry));
+        // Série inconnue à l'enregistrement : le nœud seul.
+        let unknown = vec![DiskIdentity {
+            name: "sdc".into(),
+            ..DiskIdentity::default()
+        }];
+        assert!(same_disk_as_entry(&facts, &unknown));
+    }
 }

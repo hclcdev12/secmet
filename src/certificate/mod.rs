@@ -154,6 +154,14 @@ pub struct DiskOperationRecord {
     /// l'étape exécutée n'a couvert que le namespace ouvert.
     #[serde(default)]
     pub nvme_multiple_namespaces: bool,
+    /// Passage du disque dans la session (1 au premier lancement, puis 2,
+    /// 3… à chaque relance) : chaque passage a son propre certificat.
+    #[serde(default, skip_serializing_if = "is_first_attempt")]
+    pub attempt: u32,
+}
+
+fn is_first_attempt(attempt: &u32) -> bool {
+    *attempt <= 1
 }
 
 impl DiskOperationRecord {
@@ -239,8 +247,15 @@ pub(crate) fn new_certificate_id() -> String {
     format!("{CERT_ID_PREFIX}-{}-{}", date, suffix.to_uppercase())
 }
 
-pub(crate) fn disk_certificate_id(session_id: &str, disk_name: &str) -> String {
-    format!("{}-{}", session_id, disk_name)
+/// Numéro du certificat d'un disque : session et nœud, plus le passage à
+/// partir du deuxième. Une relance ne réécrit donc jamais le certificat
+/// d'un passage déjà enregistré.
+pub(crate) fn disk_certificate_id(session_id: &str, disk_name: &str, attempt: u32) -> String {
+    if attempt <= 1 {
+        format!("{session_id}-{disk_name}")
+    } else {
+        format!("{session_id}-{disk_name}-{attempt}")
+    }
 }
 
 pub(crate) fn lot_certificate_id(session_id: &str) -> String {
@@ -288,7 +303,8 @@ pub fn clear_session() {
 /// l'attestation de la première.
 pub fn ensure_session_for_disks(disks: &[Disk]) {
     let names: Vec<String> = disks.iter().map(|d| d.name.clone()).collect();
-    let fresh = current_session().is_none_or(|s| relaunches_a_success(&s, &names));
+    let fresh = current_session()
+        .is_none_or(|s| relaunches_a_success(&s, &names) || reuses_a_name(&s, disks));
     if fresh {
         begin_session_from_disks(disks);
         return;
@@ -305,6 +321,36 @@ pub fn ensure_session_for_disks(disks: &[Disk]) {
     }
 }
 
+/// Un des disques à lancer porte le nom d'un autre disque déjà passé dans
+/// `session` (disque débranché, un autre a pris son nœud) : garder la
+/// session aurait remplacé l'enregistrement et le certificat du premier.
+fn reuses_a_name(session: &SessionReport, disks: &[Disk]) -> bool {
+    disks.iter().any(|disk| {
+        session.disks.iter().any(|rec| {
+            rec.disk_name == disk.name && rec.started_at.is_some() && !same_identity(rec, disk)
+        })
+    })
+}
+
+/// Même disque : numéro de série (s'il est connu des deux côtés), modèle
+/// et taille.
+fn same_identity(rec: &DiskOperationRecord, disk: &Disk) -> bool {
+    let known = |s: &str| {
+        let s = s.trim();
+        (!s.is_empty() && s != "Non disponible").then(|| s.to_string())
+    };
+    if let (Some(a), Some(b)) = (known(&rec.serial_number), known(&disk.serial)) {
+        if a != b {
+            return false;
+        }
+    }
+    let size = (disk.size_bytes > 0).then_some(disk.size_bytes);
+    if rec.size_bytes.is_some() && size.is_some() && rec.size_bytes != size {
+        return false;
+    }
+    rec.model.trim() == disk.model.trim()
+}
+
 /// Un des disques à lancer a déjà réussi dans `session`.
 fn relaunches_a_success(session: &SessionReport, disk_names: &[String]) -> bool {
     session
@@ -318,6 +364,9 @@ pub fn reset_disks_for_retry(disk_names: &[String]) {
         if let Some(session) = guard.as_mut() {
             for name in disk_names {
                 if let Some(rec) = session.disks.iter_mut().find(|d| d.disk_name == *name) {
+                    if rec.started_at.is_some() {
+                        rec.attempt = rec.attempt.max(1) + 1;
+                    }
                     rec.started_at = None;
                     rec.finished_at = None;
                     rec.result_label.clear();
@@ -366,6 +415,7 @@ fn record_from_disk(disk: &Disk) -> DiskOperationRecord {
         job: None,
         root_traced: disk.root_traced,
         nvme_multiple_namespaces: disk.nvme_multiple_namespaces,
+        attempt: 1,
     }
 }
 
@@ -401,9 +451,23 @@ pub fn mark_disk_started(disk_name: &str, disk: &Disk) {
                 *rec = DiskOperationRecord {
                     started_at: Some(now),
                     technical_log_path,
+                    attempt: rec.attempt.max(1),
                     ..fresh
                 };
             }
+        }
+    }
+}
+
+/// Lancement abandonné avant toute action sur le disque (disque échangé
+/// sous le même nom) : l'enregistrement est retiré, aucun certificat ne
+/// sera produit à son nom pour ce lancement.
+pub fn forget_disk_start(disk_name: &str) {
+    if let Ok(mut guard) = session_mutex().lock() {
+        if let Some(session) = guard.as_mut() {
+            session
+                .disks
+                .retain(|d| d.disk_name != disk_name || d.is_finished());
         }
     }
 }
@@ -619,6 +683,7 @@ pub(crate) mod tests {
             disk_kind: "HDD".to_string(),
             root_traced: None,
             nvme_multiple_namespaces: false,
+            attempt: 1,
             job: Some(JobOutcomeRecord {
                 disposition: if success {
                     "reusable"
@@ -705,6 +770,86 @@ pub(crate) mod tests {
         // Relance d'un échec, ou disque nouveau : même session.
         assert!(!relaunches_a_success(&session, &names(&["sdb"])));
         assert!(!relaunches_a_success(&session, &names(&["sdc"])));
+    }
+
+    fn disk(name: &str, serial: &str, model: &str, size: u64) -> Disk {
+        let mut d = Disk::from_inventory(&crate::helper_client::InventoryDisk {
+            name: name.into(),
+            path: format!("/dev/{name}"),
+            transport: "sata".into(),
+            size_bytes: size,
+            model: Some(model.into()),
+            ..Default::default()
+        });
+        d.serial = serial.into();
+        d
+    }
+
+    #[test]
+    fn another_disk_under_a_known_name_needs_a_new_session() {
+        // Disque A (sdb, série X, 1 Go) passé dans la session, en échec.
+        let mut a = record("sdb", false);
+        a.started_at = Some("2026-01-01 10:00:00".into());
+        let session = session_with(vec![a]);
+        // Même disque relancé : même session.
+        assert!(!reuses_a_name(
+            &session,
+            &[disk("sdb", "X", "Test", 1_000_000_000)]
+        ));
+        // Un autre disque a pris le nom sdb : autre série, autre modèle ou
+        // autre taille.
+        assert!(reuses_a_name(
+            &session,
+            &[disk("sdb", "Y", "Test", 1_000_000_000)]
+        ));
+        assert!(reuses_a_name(
+            &session,
+            &[disk("sdb", "X", "Autre", 1_000_000_000)]
+        ));
+        assert!(reuses_a_name(
+            &session,
+            &[disk("sdb", "X", "Test", 2_000_000_000)]
+        ));
+        // Nom inconnu de la session : rien à protéger.
+        assert!(!reuses_a_name(&session, &[disk("sdc", "Y", "Test", 1)]));
+        // Enregistré mais jamais lancé : rien n'est écrasé.
+        let session = session_with(vec![record("sdb", false)]);
+        let mut fresh = session.clone();
+        fresh.disks[0].started_at = None;
+        assert!(!reuses_a_name(&fresh, &[disk("sdb", "Y", "Test", 1)]));
+    }
+
+    #[test]
+    fn each_attempt_has_its_own_certificate_number() {
+        assert_eq!(disk_certificate_id("SEC-1", "sdb", 1), "SEC-1-sdb");
+        assert_eq!(disk_certificate_id("SEC-1", "sdb", 0), "SEC-1-sdb");
+        assert_eq!(disk_certificate_id("SEC-1", "sdb", 2), "SEC-1-sdb-2");
+        // Le premier passage reste sans suffixe dans le JSON de session.
+        let value = serde_json::to_value(record("sda", true)).unwrap();
+        assert!(value.get("attempt").is_none());
+    }
+
+    #[test]
+    fn a_relaunch_numbers_the_attempt_and_a_dropped_start_leaves_no_record() {
+        let sdb = disk("sdb", "X", "Test", 1_000_000_000);
+        if let Ok(mut guard) = session_mutex().lock() {
+            *guard = Some(session_with(vec![]));
+        }
+        ensure_session_for_disks(std::slice::from_ref(&sdb));
+        mark_disk_started("sdb", &sdb);
+        finish_disk_failed("sdb", "échec");
+        let first = current_session().unwrap();
+        assert_eq!(first.disks[0].attempt, 1);
+        // « Relancer les échoués » : même session, deuxième passage.
+        ensure_session_for_disks(std::slice::from_ref(&sdb));
+        mark_disk_started("sdb", &sdb);
+        let second = current_session().unwrap();
+        assert_eq!(second.certificate_id, first.certificate_id);
+        assert_eq!(second.disks[0].attempt, 2);
+        // Disque échangé détecté au lancement : l'enregistrement est retiré.
+        forget_disk_start("sdb");
+        assert!(current_session().unwrap().disks.is_empty());
+        clear_session();
     }
 
     #[test]

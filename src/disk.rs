@@ -59,6 +59,9 @@ pub struct Disk {
     pub protection_summary: String,
     /// Jeton de session du dernier scan (10 min de validité).
     pub token: Option<String>,
+    /// Empreinte d'identité du dernier scan (modèle, série, firmware, WWN,
+    /// taille) : le disque relu au lancement doit la porter.
+    pub fingerprint: Option<String>,
     /// Verdict du moteur au dernier scan.
     pub verdict: Option<VerdictView>,
     pub inspection_failed: bool,
@@ -155,6 +158,7 @@ impl Disk {
                 String::new()
             },
             token: None,
+            fingerprint: None,
             verdict: None,
             inspection_failed: false,
             inspection_error: None,
@@ -218,7 +222,26 @@ impl Disk {
         self.smart_failing = d.health.smart_failing;
         self.recovery = scan.recovery.clone();
         self.token = Some(scan.token.clone());
+        self.fingerprint = Some(scan.identity.fingerprint.clone()).filter(|f| !f.trim().is_empty());
         self.verdict = Some(scan.verdict.clone());
+    }
+
+    /// Le disque relu au lancement est-il celui que l'opérateur a vu et
+    /// confirmé ? Le nom (`sdb`) ne suffit pas : un disque débranché puis
+    /// remplacé sans « Rafraîchir » prend le même. Empreinte du dernier scan
+    /// si elle est connue ; sinon numéro de série et taille, quand les deux
+    /// côtés les donnent.
+    pub fn same_disk_as(&self, scan: &ScanResult) -> bool {
+        if let Some(expected) = &self.fingerprint {
+            return *expected == scan.identity.fingerprint;
+        }
+        let shown = self.serial.trim();
+        let found = scan.identity.serial.trim();
+        if !shown.is_empty() && !found.is_empty() && shown != found {
+            return false;
+        }
+        let size = scan.disk.size_bytes;
+        !(self.size_bytes > 0 && size > 0 && self.size_bytes != size)
     }
 
     /// Un mot de passe ATA est posé : verrouillé, ou simplement actif.
@@ -459,6 +482,40 @@ mod tests {
         let (ok, reason) = disk.can_be_shredded();
         assert!(!ok);
         assert!(reason.contains("monté"), "{reason}");
+    }
+
+    fn scan_of(serial: &str, fingerprint: &str, size: u64) -> ScanResult {
+        serde_json::from_value(serde_json::json!({
+            "token": "t",
+            "identity": {"name": "sdb", "major": 8, "minor": 16, "serial": serial, "fingerprint": fingerprint},
+            "disk": {"name": "sdb", "serial": serial, "size_bytes": size},
+            "verdict": {"state": "ready", "reasons": []}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_disk_swapped_under_the_same_name_is_not_the_confirmed_one() {
+        // Disque A vu à l'inventaire puis inspecté : empreinte connue.
+        let mut a = Disk::from_inventory(&entry("sdb", "sata", Some(false)));
+        a.apply_scan(&scan_of("SN-A", "fp-A", 500));
+        assert!(a.same_disk_as(&scan_of("SN-A", "fp-A", 500)));
+        // Disque B branché sur le même nom, liste non rafraîchie.
+        assert!(!a.same_disk_as(&scan_of("SN-B", "fp-B", 500)));
+        // Même série mais autre empreinte (autre firmware, autre taille) :
+        // l'empreinte fait foi.
+        assert!(!a.same_disk_as(&scan_of("SN-A", "fp-A2", 500)));
+
+        // Sans inspection (repli inventaire) : série et taille.
+        let mut b = Disk::from_inventory(&entry("sdb", "sata", Some(false)));
+        b.serial = "SN-A".into();
+        b.size_bytes = 500;
+        assert!(b.same_disk_as(&scan_of("SN-A", "x", 500)));
+        assert!(!b.same_disk_as(&scan_of("SN-B", "x", 500)));
+        assert!(!b.same_disk_as(&scan_of("SN-A", "x", 1000)));
+        // Série inconnue d'un côté : la taille seule est comparée.
+        b.serial.clear();
+        assert!(b.same_disk_as(&scan_of("SN-B", "x", 500)));
     }
 
     #[test]
