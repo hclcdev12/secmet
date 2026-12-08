@@ -945,7 +945,7 @@ pub(super) fn show_settings_dialog(parent: &ApplicationWindow, operations_active
             let version = latest.version.clone();
             std::thread::spawn(move || {
                 let outcome = crate::update_install::download_and_verify(&latest, kind)
-                    .and_then(|path| crate::update_install::install(kind, &path));
+                    .and_then(|path| crate::update_install::install(&path));
                 let _ = tx.send(outcome);
             });
             let btn = btn.clone();

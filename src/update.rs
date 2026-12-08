@@ -17,14 +17,9 @@ use chrono::{DateTime, Utc};
 use secmet_attest::release::{self, LatestRelease, SignedLatest};
 use serde::{Deserialize, Serialize};
 
-/// Clés publiques de version acceptées (hex), une par ligne : `latest.json`
-/// et `SHA256SUMS` sont reçus s'ils sont signés par l'une d'elles. Ajouter
-/// une clé, c'est ajouter une ligne ; une nouvelle clé est livrée par une
-/// version signée avec l'ancienne, qui reste listée le temps de la
-/// transition (Annexe N, §N.4). Même liste dans SecMet Clé USB
-/// (`crates/secmet-key-writer/src/release.rs`).
-pub const RELEASE_PUBLIC_KEYS: &[&str] =
-    &["bde3e3d9de271f8de9bb26c8dd4ed73f4c7344e309ebac7c3dffd50e02ca3bd5"];
+/// Clés publiques de version acceptées : liste unique, dans
+/// `secmet-attest` (le helper root s'en sert aussi).
+pub use secmet_attest::release::RELEASE_PUBLIC_KEYS;
 
 /// [`RELEASE_PUBLIC_KEYS`] sous la forme attendue par `secmet-attest`.
 pub fn trusted_release_keys() -> Vec<String> {

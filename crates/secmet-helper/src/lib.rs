@@ -13,6 +13,7 @@
 //! | [`testdisk`]  | TestDisk en mode scripté sur le disque d'une session                    |
 //! | [`runner`]    | Exécution d'un [`secmet_core::engine::ErasePlan`] avec canaris et progression |
 //! | [`server`]    | Boucle d'acceptation, dispatch des commandes, jobs                        |
+//! | [`update_install`] | Mise à jour (`install-update`, pkexec) : paquet recopié et revérifié en root |
 //!
 //! Règles :
 //! - le chemin `/dev/sdX` reçu de l'UI n'est jamais une preuve : avant toute
@@ -36,6 +37,7 @@ pub mod runner;
 pub mod server;
 pub mod session;
 pub mod testdisk;
+pub mod update_install;
 pub mod vault;
 
 pub use error::{HelperError, IsolationError};

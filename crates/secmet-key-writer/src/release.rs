@@ -9,10 +9,9 @@ use std::time::Duration;
 
 use secmet_attest::release::{self, LatestRelease, SignedLatest};
 
-/// Clés publiques de version acceptées (hex), une par ligne, comme dans
-/// SecMet (`src/update.rs`) : ajouter une clé, c'est ajouter une ligne.
-pub const RELEASE_PUBLIC_KEYS: &[&str] =
-    &["bde3e3d9de271f8de9bb26c8dd4ed73f4c7344e309ebac7c3dffd50e02ca3bd5"];
+/// Clés publiques de version acceptées : liste unique de SecMet, de son
+/// helper et de SecMet Clé USB, dans `secmet-attest`.
+pub use secmet_attest::release::RELEASE_PUBLIC_KEYS;
 /// `latest.json` de la dernière release du dépôt public.
 pub const LATEST_URL: &str =
     "https://github.com/hclcdev12/secmet/releases/latest/download/latest.json";
@@ -209,21 +208,12 @@ mod tests {
     }
 
     #[test]
-    fn release_keys_match_the_application() {
+    fn release_keys_are_well_formed() {
         let keys = trusted_keys();
         assert!(!keys.is_empty());
         for k in &keys {
             assert_eq!(k.len(), 64, "{k}");
             assert!(k.chars().all(|c| c.is_ascii_hexdigit()));
-        }
-        // Même liste que l'application : lue dans son source, sans dépendre
-        // de la crate GTK.
-        let app = include_str!("../../../src/update.rs");
-        for k in &keys {
-            assert!(
-                app.contains(k.as_str()),
-                "clé absente de src/update.rs : {k}"
-            );
         }
     }
 }

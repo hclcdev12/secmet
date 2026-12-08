@@ -6,6 +6,11 @@
 //! `secmet-helper version` : version du composant (sans privilège), lue par
 //! l'AppImage pour ne pas remplacer un composant plus récent par le sien.
 //!
+//! `secmet-helper install-update <dossier> <paquet>` : installation d'une
+//! mise à jour, lancée par l'UI via `pkexec` ; le paquet est recopié et
+//! revérifié côté root avant le gestionnaire de paquets (voir
+//! [`secmet_helper::update_install`]).
+//!
 //! Lancé par l'UI via `pkexec` (un seul prompt Polkit) ; voir [`secmet_helper::server`].
 
 fn main() {
@@ -14,6 +19,9 @@ fn main() {
         Some("serve") => &args[2..],
         Some("key-watch") if args.len() == 2 => {
             std::process::exit(secmet_helper::live_medium::main())
+        }
+        Some("install-update") => {
+            std::process::exit(secmet_helper::update_install::main(&args[2..]))
         }
         Some("version") if args.len() == 2 => {
             println!("{}", env!("CARGO_PKG_VERSION"));

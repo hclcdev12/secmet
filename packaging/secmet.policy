@@ -6,9 +6,9 @@
     <description>SecMet privileged helper</description>
     <description xml:lang="fr">Helper privilégié SecMet</description>
     <description xml:lang="de">Privilegierter SecMet-Helfer</description>
-    <message>Authentication is required to perform disk operations</message>
-    <message xml:lang="fr">Authentification requise pour les opérations sur les disques</message>
-    <message xml:lang="de">Authentifizierung für Datenträgeroperationen erforderlich</message>
+    <message>Authentication is required for SecMet (disk operations, update installation)</message>
+    <message xml:lang="fr">Authentification requise pour SecMet (opérations sur les disques, installation d'une mise à jour)</message>
+    <message xml:lang="de">Authentifizierung für SecMet erforderlich (Datenträgeroperationen, Installation eines Updates)</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>auth_admin_keep</allow_inactive>

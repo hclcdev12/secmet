@@ -1,9 +1,13 @@
 //! Installation d'une mise à jour depuis le canal de publication (Annexe N,
 //! §N.5) : téléchargement du paquet de la plateforme, vérification de son
 //! empreinte contre `SHA256SUMS` signé par la clé de version, puis
-//! installation par le gestionnaire de paquets sous `pkexec` (mot de passe
-//! administrateur demandé par PolicyKit). Rien n'est exécuté sans
-//! empreinte vérifiée.
+//! installation sous `pkexec` (mot de passe administrateur demandé par
+//! PolicyKit) par `secmet-helper install-update`, qui recopie le paquet
+//! dans un dossier de root et le revérifie avant le gestionnaire de
+//! paquets : le dossier de téléchargement appartient à l'utilisateur, un
+//! programme du même compte pouvait y remplacer le paquet pendant la
+//! demande de mot de passe (audit de sécurité du 2026-12-07, M1). Rien
+//! n'est exécuté sans empreinte vérifiée.
 
 use std::ffi::CStr;
 use std::fs;
@@ -56,22 +60,26 @@ impl PackageKind {
             PackageKind::Rpm { fedora } => rpm_asset(version, published, fedora),
         }
     }
+}
 
-    /// Commande d'installation (sous `pkexec`).
-    pub fn install_command(self, path: &str) -> Vec<String> {
-        let mut cmd: Vec<String> = vec!["pkexec".into()];
-        match self {
-            PackageKind::Deb { .. } => cmd.extend(
-                ["apt-get", "install", "-y", "--allow-downgrades", path]
-                    .iter()
-                    .map(|s| s.to_string()),
-            ),
-            PackageKind::Rpm { .. } => {
-                cmd.extend(["dnf", "install", "-y", path].iter().map(|s| s.to_string()))
-            }
-        }
-        cmd
-    }
+/// Commande d'installation du paquet `path` (sous `pkexec`) : le helper
+/// `helper` le recopie et le revérifie en root (`SHA256SUMS` et sa
+/// signature, déposés à côté), puis appelle `apt-get` ou `dnf`.
+pub fn install_command(helper: &str, path: &Path) -> Result<Vec<String>, String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("{} : pas de dossier", path.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("{} : nom illisible", path.display()))?;
+    Ok(vec![
+        "pkexec".into(),
+        helper.into(),
+        "install-update".into(),
+        dir.to_string_lossy().into_owned(),
+        name.into(),
+    ])
 }
 
 /// Numéro `N` d'un nom `secmet-{version}-1.fcN.x86_64.rpm`.
@@ -374,6 +382,9 @@ pub fn download_and_verify(latest: &LatestRelease, kind: PackageKind) -> Result<
         return Err(format!("{name} : empreinte différente de SHA256SUMS"));
     }
     fs::rename(&tmp, &path).map_err(|e| format!("{} : {e}", path.display()))?;
+    // Preuves déposées à côté du paquet : le helper les revérifie en root.
+    fs::write(dir.join(release::SUMS_FILE), &sums_text).map_err(|e| e.to_string())?;
+    fs::write(dir.join(release::SUMS_SIGNATURE_FILE), &sig_text).map_err(|e| e.to_string())?;
     // Clé live : le paquet vérifié et les fichiers signés sont conservés
     // sur la partition de données ; le service secmet-app-update les
     // revérifie et installe la version au démarrage suivant (Annexe N §N.6).
@@ -456,12 +467,10 @@ pub fn versions_to_prune(versions: &[String], keep: usize) -> Vec<String> {
 
 /// Installe le paquet vérifié (bloquant, PolicyKit demande le mot de passe).
 /// Rend les dernières lignes de sortie du gestionnaire de paquets.
-pub fn install(kind: PackageKind, path: &std::path::Path) -> Result<String, String> {
-    let path = path.to_string_lossy().to_string();
-    let cmd = kind.install_command(&path);
+pub fn install(path: &std::path::Path) -> Result<String, String> {
+    let cmd = install_command(&crate::paths::helper_path(), path)?;
     let output = Command::new(&cmd[0])
         .args(&cmd[1..])
-        .env("DEBIAN_FRONTEND", "noninteractive")
         .output()
         .map_err(|e| format!("{} : {e}", cmd[0]))?;
     let text = format!(
@@ -671,18 +680,25 @@ mod tests {
         assert!(check_private_dir(&dir, uid).is_ok());
     }
 
+    /// Le paquet passe par le helper root, jamais directement par le
+    /// gestionnaire de paquets (audit de sécurité, M1).
     #[test]
-    fn install_runs_under_pkexec() {
-        let cmd = PackageKind::Deb {
-            distro: "ubuntu24.04",
-        }
-        .install_command("/tmp/x.deb");
-        assert_eq!(cmd[0], "pkexec");
-        assert_eq!(cmd[1], "apt-get");
-        assert!(cmd.contains(&"/tmp/x.deb".to_string()));
+    fn install_runs_the_helper_under_pkexec() {
+        let cmd = install_command(
+            "/usr/bin/secmet-helper",
+            Path::new("/run/user/1000/secmet-update/secmet_0.6.8.ubuntu24.04_amd64.deb"),
+        )
+        .unwrap();
         assert_eq!(
-            PackageKind::Rpm { fedora: None }.install_command("/tmp/x.rpm")[1],
-            "dnf"
+            cmd,
+            [
+                "pkexec",
+                "/usr/bin/secmet-helper",
+                "install-update",
+                "/run/user/1000/secmet-update",
+                "secmet_0.6.8.ubuntu24.04_amd64.deb"
+            ]
         );
+        assert!(!cmd.iter().any(|a| a == "apt-get" || a == "dnf"));
     }
 }
