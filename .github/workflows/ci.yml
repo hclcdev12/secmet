@@ -91,6 +91,8 @@ jobs:
           ./packaging/live/tests/image-check.sh
           ./packaging/live/tests/key-mounts.sh
           ./packaging/live/tests/first-boot.sh
+          ./packaging/live/tests/root-dir.sh
+          ./packaging/live/tests/make-key-lots.sh
       - name: Documentation installée (install-docs.sh, contrôle et cas refusés)
         run: ./packaging/tests/install-docs.sh
 

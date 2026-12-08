@@ -35,29 +35,34 @@ thread_local! {
     static CURRENT_ENTRY: Cell<Option<u32>> = const { Cell::new(None) };
     static PENDING_REPLACE: Cell<Option<u32>> = const { Cell::new(None) };
     static BANNER: RefCell<Option<glib::WeakRef<GtkBox>>> = const { RefCell::new(None) };
-    /// Lot qui ne peut plus être écrit (journal ou `lot.json` refusés,
-    /// reprise impossible) : plus aucun effacement tant que SecMet n'est
-    /// pas relancé, plutôt que des effacements hors du lot sans le dire
-    /// (audit de logique du 2026-12-08, M1).
-    static BROKEN: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Lot qui ne doit plus recevoir d'effacement, avec le message pour
+    /// l'opérateur : il ne peut plus être écrit (journal ou `lot.json`
+    /// refusés, reprise impossible ; audit de logique du 2026-12-08, M1), ou
+    /// il a été ouvert sous une autre version de SecMet (M10). Plutôt que
+    /// des effacements hors du lot, ou sous une autre version, sans le dire.
+    static BLOCKED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Lot devenu inutilisable : effacements bloqués, bandeau d'alerte.
 fn fail(error: &str) {
     eprintln!("Lot : {error}");
-    BROKEN.with(|b| *b.borrow_mut() = Some(error.to_string()));
-    refresh_banner();
-}
-
-/// Message de blocage des effacements, si le lot ne peut plus être écrit.
-fn broken_text() -> Option<String> {
-    let error = BROKEN.with(|b| b.borrow().clone())?;
-    Some(trf(
+    block(trf(
         "Lot inutilisable ({error}). Aucun effacement ne sera lancé : il ne serait \
          pas enregistré au lot. Libérez de la place sur la partition de données si elle \
          est pleine, puis relancez SecMet.",
-        &[("error", &error)],
-    ))
+        &[("error", error)],
+    ));
+}
+
+/// Effacements bloqués avec ce message (bandeau, refus au lancement).
+fn block(text: String) {
+    BLOCKED.with(|b| *b.borrow_mut() = Some(text));
+    refresh_banner();
+}
+
+/// Message de blocage des effacements, s'il y en a un.
+fn broken_text() -> Option<String> {
+    BLOCKED.with(|b| b.borrow().clone())
 }
 
 /// Lots : toujours sur la clé (dossier de données dédié), sinon sur
@@ -243,6 +248,10 @@ pub(super) fn open_lot_id() -> Option<String> {
 }
 
 fn set_active(lot: Option<Lot>) {
+    // Plus de lot (clôturé, abandonné) : plus rien à bloquer.
+    if lot.is_none() {
+        BLOCKED.with(|b| *b.borrow_mut() = None);
+    }
     lot::set_active_dir(lot.as_ref().map(|l| l.dir().to_path_buf()));
     ACTIVE.with(|a| *a.borrow_mut() = lot);
     refresh_banner();
@@ -471,6 +480,24 @@ fn startup_lot(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
                 show_error_dialog(window, &tr("Lot"), &message);
                 show_open_dialog(window, on_done);
                 return;
+            }
+            // Lot ouvert sous une autre version (système de la clé réécrit,
+            // AppImage remplacée, paquet installé à la main) : seule sa
+            // clôture est possible (D14 ; audit de logique, M10).
+            let running = certificate::software_line();
+            if lot.state().software != running {
+                let text = trf(
+                    "Lot {id} ouvert sous {lot_software}, ce SecMet est {software} : un lot \
+                     n'est traité que par une seule version. Clôturez-le ; aucun effacement ne \
+                     sera lancé dans ce lot.",
+                    &[
+                        ("id", &id),
+                        ("lot_software", &lot.state().software),
+                        ("software", &running),
+                    ],
+                );
+                block(text.clone());
+                notices.push(text);
             }
             let interrupted = match lot.mark_interrupted() {
                 Ok(ids) => ids.len(),

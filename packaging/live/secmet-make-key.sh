@@ -11,6 +11,8 @@
 #        sudo packaging/live/secmet-make-key.sh image.img [--size 16G] …
 #   --system-only : réécrit seulement la partition système (mise à jour de
 #                   l'image) ; données, lots, clé de signature conservés.
+#                   Refusé si un lot ouvert tournerait ensuite sous une autre
+#                   version que la sienne (le clôturer d'abord).
 #   --yes         : pas de confirmation interactive.
 #   image.img     : fichier image (créé à --size, défaut 16G) attaché à un
 #                   périphérique boucle : clé virtuelle pour QEMU.
@@ -68,6 +70,55 @@ part() { # <n> → chemin de la partition n
 # Windows). Ignorés par le firmware et par Linux. Jamais le bit 1.
 SYS_ATTRS="GUID:60,62,63"
 DATA_ATTRS="GUID:62,63"
+
+# >>> open_lot_blocker (testé seul : packaging/live/tests/make-key-lots.sh)
+# open_lot_blocker <racine des données> <version de l'image> : affiche le
+# premier lot ouvert qui ne tournerait plus sous sa version après la
+# réécriture du système (« L-… (secmet X) »), rien sinon. Au démarrage, la
+# clé fait tourner la version de l'image, ou une version de app/ plus
+# récente qu'elle (secmet-app-update) : un lot ouvert sous X reste sous X
+# si X est la version de l'image, ou si app/X existe et que X est plus
+# récente que l'image. Lot illisible : version inconnue, bloquant. (Audit
+# de logique du 2026-12-08, M10 : le lot reprenait sous la nouvelle
+# version.)
+open_lot_blocker() {
+    local data="$1" image="$2" f st sw newest
+    for f in "$data"/lots/*/lot.json; do
+        [[ -e "$f" || -L "$f" ]] || continue
+        st=""; sw=""
+        if [[ -f "$f" && ! -L "$f" ]]; then
+            st=$(sed -n 's/^  "status": "\([a-z_]*\)",\{0,1\}$/\1/p' "$f" | head -1)
+            sw=$(sed -n 's/^  "software": "secmet \([^" ]*\)",\{0,1\}$/\1/p' "$f" | head -1)
+        fi
+        case "$st" in closed|abandoned) continue ;; esac
+        [[ -n "$sw" && "$sw" == "$image" ]] && continue
+        if [[ -n "$sw" && -d "$data/app/$sw" && ! -L "$data/app/$sw" ]]; then
+            newest=$(printf '%s\n%s\n' "$sw" "$image" | sort -V | tail -1)
+            [[ "$newest" == "$sw" ]] && continue
+        fi
+        echo "$(basename "$(dirname "$f")") (secmet ${sw:-?})"
+        return
+    done
+}
+# <<< open_lot_blocker
+
+if [[ "$SYSTEM_ONLY" -eq 1 ]]; then
+    IMAGE_VERSION=$(sed -n 's/^secmet \([^ ;~]*\).*/\1/p' "$LIVE_DIR/VERSION" 2>/dev/null | head -1)
+    [[ -n "$IMAGE_VERSION" ]] || die "$LIVE_DIR/VERSION illisible : version de l'image inconnue"
+    CHECK_MNT="$(mktemp -d)"
+    if mount -o ro "$(part 2)" "$CHECK_MNT"; then
+        blocker="$(open_lot_blocker "$CHECK_MNT" "$IMAGE_VERSION")"
+        umount "$CHECK_MNT"; rmdir "$CHECK_MNT"
+    else
+        rmdir "$CHECK_MNT"
+        [[ -n "$LOOP" ]] && losetup -d "$LOOP"
+        die "partition de données $(part 2) illisible : lots ouverts non vérifiés"
+    fi
+    if [[ -n "$blocker" ]]; then
+        [[ -n "$LOOP" ]] && losetup -d "$LOOP"
+        die "lot $blocker ouvert : avec l'image secmet $IMAGE_VERSION, il reprendrait sous une autre version. Clôturez-le d'abord (SecMet, bouton Clôturer), puis relancez."
+    fi
+fi
 
 # Réécriture complète : tout démonter. Système seul : seule la partition 1
 # (les données et l'export, peut-être en usage, restent montés).

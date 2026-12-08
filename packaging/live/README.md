@@ -34,7 +34,7 @@ Durée : 15 à 25 minutes selon le réseau (paquets Debian) ; le registre cargo 
 ```bash
 make live-key DEV=/dev/sdX     # root ; EFFACE la clé
 sudo packaging/live/secmet-make-key.sh /dev/sdX [--data-size 4G]
-sudo packaging/live/secmet-make-key.sh /dev/sdX --system-only   # mise à jour de l'image, données conservées
+sudo packaging/live/secmet-make-key.sh /dev/sdX --system-only   # mise à jour de l'image, données conservées (refusée sous un lot ouvert d'une autre version)
 ```
 
 | Partition | Type GPT | Format | Contenu |

@@ -115,7 +115,7 @@ Le système de la clé est en lecture seule ; SecMet fait partie de l'image. Deu
 2. **Mises à jour du système** (noyau, bibliothèques, correctifs de sécurité) — en refaisant la clé :
    - pas de mise à jour du système live lui-même ;
    - l'image est reconstruite environ tous les 6 mois ou lors d'une faille importante ;
-   - `secmet-make-key.sh --system-only` (dépôt ou livrable `.tar`, sous Linux) réécrit la partition système seulement ; lot en cours, clé de signature et livrables sont conservés. Réécrire l'image publiée `.img.xz` efface au contraire toute la clé ([Fabriquer sa clé](../Fabriquer_sa_cle.md), « Mettre à jour »).
+   - `secmet-make-key.sh --system-only` (dépôt ou livrable `.tar`, sous Linux) réécrit la partition système seulement ; lot en cours, clé de signature et livrables sont conservés. Depuis la 0.6.8 (audit de logique du 2026-12-08, M10), il refuse quand un lot ouvert tournerait ensuite sous une autre version que la sienne : la clé fait tourner la version de l'image, ou une version de `app/` plus récente qu'elle, donc un lot reste sous sa version seulement si c'est celle de l'image, ou si elle est rangée dans `app/` et plus récente que l'image. Le lot est à clôturer d'abord. En dernier recours, SecMet lui-même ne lance plus d'effacement dans un lot ouvert sous une autre version que la sienne (AppImage remplacée, paquet installé à la main) : il n'en propose que la clôture. Réécrire l'image publiée `.img.xz` efface au contraire toute la clé ([Fabriquer sa clé](../Fabriquer_sa_cle.md), « Mettre à jour »).
 
 ## N.7 Chaîne de publication : `make release`
 

@@ -157,6 +157,11 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Batch {id} had been closed or abandoned just before SecMet stopped, but archiving it failed: {error}",
         "Charge {id} war kurz vor dem Beenden von SecMet abgeschlossen oder aufgegeben worden, die Archivierung ist jedoch fehlgeschlagen: {error}",
     ),
+    (
+        "Lot {id} ouvert sous {lot_software}, ce SecMet est {software} : un lot n'est traité que par une seule version. Clôturez-le ; aucun effacement ne sera lancé dans ce lot.",
+        "Batch {id} was opened under {lot_software}, this SecMet is {software}: a batch is processed by a single version. Close it; no erasure will be started in this batch.",
+        "Charge {id} wurde unter {lot_software} eröffnet, dieses SecMet ist {software}: Eine Charge wird nur von einer einzigen Version bearbeitet. Schließen Sie sie ab; in dieser Charge wird keine Löschung gestartet.",
+    ),
     ("Clôturer le lot", "Close the batch", "Charge abschließen"),
     (
         "Lot {id} : {units}, {certificates}, {failed} en échec, {interrupted}.\n\nLa clôture produit le certificat groupé et le manifeste signé, copie les livrables sur la partition d'export si elle est présente, puis archive le lot. Plus rien ne pourra y être ajouté.",
