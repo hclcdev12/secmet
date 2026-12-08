@@ -18,8 +18,8 @@ pub struct Disk {
     pub serial: Option<String>,
     /// Taille en octets.
     pub size: u64,
-    /// Amovible (USB, lecteur de cartes ; pas le bit « branchable à chaud »
-    /// des ports SATA internes).
+    /// Amovible : USB, carte SD, média amovible ; pas le bit « branchable à
+    /// chaud » des ports SATA internes.
     pub removable: bool,
     /// Bus (`usb`, `sata`, `nvme`…).
     pub transport: Option<String>,

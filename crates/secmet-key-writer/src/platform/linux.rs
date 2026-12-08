@@ -51,6 +51,45 @@ fn collect_mounts(dev: &Dev, out: &mut Vec<String>) {
     }
 }
 
+/// `/dev/mmcblkN` portant une carte SD (et non une eMMC soudée).
+fn is_sd_card(path: &str) -> bool {
+    let Some(name) = path
+        .strip_prefix("/dev/")
+        .filter(|n| n.starts_with("mmcblk"))
+    else {
+        return false;
+    };
+    std::fs::read_to_string(format!("/sys/block/{name}/device/type"))
+        .is_ok_and(|t| t.trim() == "SD")
+}
+
+/// Supprime les copies d'exécutable laissées par une interface qui n'a pas
+/// pu faire le ménage (plantage) : dossiers `secmet-key-writer-<pid>-…`
+/// dont le processus n'existe plus.
+fn remove_stale_copies(base: &Path) {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(pid) = name
+            .strip_prefix("secmet-key-writer-")
+            .and_then(|r| r.split('-').next())
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let mine = e.metadata().is_ok_and(|m| {
+            use std::os::unix::fs::MetadataExt;
+            // SAFETY: lecture d'un identifiant, sans effet de bord.
+            m.is_dir() && m.uid() == unsafe { libc::getuid() }
+        });
+        if mine && !Path::new(&format!("/proc/{pid}")).exists() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// Disques entiers vus par `lsblk`, avec les points de montage de leurs
 /// partitions. Le filtrage (amovible, taille) est fait par [`Disk`].
 pub fn list_disks() -> Result<Vec<Disk>, String> {
@@ -93,6 +132,7 @@ pub fn list_disks() -> Result<Vec<Disk>, String> {
             }
             _ => model,
         };
+        let sd = is_sd_card(&path);
         disks.push(Disk {
             path,
             name,
@@ -101,7 +141,9 @@ pub fn list_disks() -> Result<Vec<Disk>, String> {
             // Pas `hotplug` : des ports SATA internes le portent (AHCI),
             // un disque interne secondaire serait proposé (audit de
             // sécurité du 2026-12-07, M2) ; Windows l'ignore aussi.
-            removable: d.rm || d.tran.as_deref() == Some("usb"),
+            // Carte SD dans un lecteur interne (mmc) : le noyau ne pose
+            // pas RM ; reconnue à son type, l'eMMC soudée (`MMC`) exclue.
+            removable: d.rm || d.tran.as_deref() == Some("usb") || sd,
             transport: clean(&d.tran),
             mounted: mounts,
         });
@@ -243,6 +285,7 @@ pub fn elevated_worker(device: &str, image: &Path) -> io::Result<(Command, Optio
             .map(PathBuf::from)
             .filter(|p| p.is_dir())
             .unwrap_or_else(std::env::temp_dir);
+        remove_stale_copies(&base);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())

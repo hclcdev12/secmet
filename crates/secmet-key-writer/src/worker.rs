@@ -282,19 +282,43 @@ fn check_target(device: &str, job: &Job, needed: u64) -> Result<(), String> {
 /// contenu non vérifié (audit de sécurité du 2026-12-07, L10).
 fn wipe_tables(dev: &mut File, size: u64) -> std::io::Result<()> {
     const SPAN: u64 = 1 << 20;
-    let mut aligned = AlignedBuf::new(SPAN as usize);
+    // Secteur logique : la fin du disque (en-tête GPT de secours au dernier
+    // LBA) est atteinte même si la taille n'est pas multiple de 4096.
+    const SECTOR: u64 = crate::gpt::SECTOR;
+    let mut aligned = AlignedBuf::new(SPAN as usize + SECTOR as usize);
     let buf = aligned.slice();
     buf.fill(0);
     let mut starts = vec![0];
     if size >= 2 * SPAN {
-        starts.push((size - SPAN) / ALIGN as u64 * ALIGN as u64);
+        starts.push((size - SPAN) / SECTOR * SECTOR);
     }
     for start in starts {
-        let len = (size - start).min(SPAN) as usize / ALIGN * ALIGN;
+        // Début : le premier Mio ; fin : jusqu'au dernier secteur.
+        let cap = if start == 0 { SPAN } else { SPAN + SECTOR };
+        let len = ((size - start) / SECTOR * SECTOR).min(cap) as usize;
         dev.seek(SeekFrom::Start(start))?;
         dev.write_all(&buf[..len])?;
     }
     dev.sync_all()
+}
+
+/// Ouvre l'image à écrire. Sous Windows, sans partage en écriture : le
+/// processus élevé lit un fichier que tout programme du compte peut
+/// modifier sur place, ces écritures sont refusées pendant la lecture.
+fn open_image(image: &Path) -> std::io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(image)
+    }
+    #[cfg(not(windows))]
+    {
+        File::open(image)
+    }
 }
 
 fn work(
@@ -306,9 +330,20 @@ fn work(
     // Empreinte attendue, tirée de SHA256SUMS signé, revérifié ici.
     let (key_id, expected_sha256) = crate::image::expected_sha256(image, &job.sums, &job.sig)?;
     info(format!(
-        "SHA256SUMS signé par la clé de version {key_id} : empreinte attendue {expected_sha256}"
+        "{} : SHA256SUMS signé par la clé de version {key_id}, empreinte attendue {expected_sha256}",
+        image
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
     ));
     let file_target = is_regular_file(device);
+    if file_target && platform::is_privileged() {
+        // Cible fichier : essais sans privilège seulement. Avec les droits
+        // root, elle écraserait n'importe quel gros fichier du système.
+        return Err(format!(
+            "{device} n'est pas un disque : refusé avec les droits d'administrateur"
+        ));
+    }
     if !file_target && !platform::is_privileged() {
         return Err("droits insuffisants pour écrire sur le disque".to_string());
     }
@@ -340,14 +375,8 @@ fn work(
         platform::device_size(&dev).map_err(|e| format!("taille de {device} : {e}"))?
     };
     if !file_target {
-        // Disque ouvert en exclusif : c'est toujours la clé choisie.
-        if size != job.size {
-            return Err(format!(
-                "{device} fait {} au lieu de {} : clé échangée ? Recommencer le choix de la clé",
-                crate::fmt_size_decimal(size),
-                crate::fmt_size_decimal(job.size)
-            ));
-        }
+        // Disque ouvert en exclusif : c'est toujours la clé choisie (série
+        // et taille, vues comme l'interface les voit).
         check_target(device, job, total)?;
     }
     if size < round_up(total) {
@@ -367,7 +396,7 @@ fn work(
     // Décompression dans un fil producteur, écriture dans celui-ci : la
     // clé n'attend jamais le décodeur, et réciproquement. Trois blocs
     // d'avance au plus (12 Mio).
-    let src = File::open(image).map_err(|e| format!("{} : {e}", image.display()))?;
+    let src = open_image(image).map_err(|e| format!("{} : {e}", image.display()))?;
     let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Vec<u8>, String>>(3);
     let producer_cancel = Arc::new(AtomicBool::new(false));
     let producer_flag = producer_cancel.clone();
@@ -417,6 +446,8 @@ fn work(
     let mut hasher = Sha256::new();
     let mut written = 0u64;
     let mut gpt_plan: Option<crate::gpt::Plan> = None;
+    // Vrai dès qu'une écriture sur la clé a été tentée.
+    let mut touched = false;
     let outcome = loop {
         if let Err(e) = check_cancel(cancel) {
             break Err(e);
@@ -444,6 +475,7 @@ fn work(
             // avec lui.
             match crate::gpt::plan(&chunk, size) {
                 Ok(Some(p)) => {
+                    touched = true;
                     if let Err(e) = write_tail(&mut dev, &p) {
                         break Err(format!("GPT de secours sur {device} : {e}"));
                     }
@@ -454,6 +486,7 @@ fn work(
                 Err(e) => break Err(format!("GPT de l'image : {e}")),
             }
         }
+        touched = true;
         if let Err(e) = dev.write_all(&buf[..padded]) {
             break Err(format!(
                 "écriture sur {device} après {} : {e}",
@@ -466,29 +499,42 @@ fn work(
     producer_cancel.store(true, Ordering::Relaxed);
     drop(rx);
     let source_digest = producer.join().ok().flatten();
-    outcome?;
-    if written != total {
-        return Err(format!(
-            "image tronquée : {} décompressés, {} attendus",
-            crate::fmt_size(written),
-            crate::fmt_size(total)
-        ));
+    // L'empreinte du fichier lu d'abord, la taille ensuite : une image
+    // échangée qui se décode trop court ou trop long est une image
+    // modifiée, pas seulement tronquée.
+    let checked = outcome.and_then(|()| match source_digest {
+        Some(d) if d == expected_sha256 => {
+            if written == total {
+                Ok(())
+            } else {
+                Err(format!(
+                    "image tronquée : {} décompressés, {} attendus",
+                    crate::fmt_size(written),
+                    crate::fmt_size(total)
+                ))
+            }
+        }
+        Some(_) => Err(
+            "l'image a été modifiée depuis sa vérification : la clé écrite n'est pas sûre"
+                .to_string(),
+        ),
+        None => Err("empreinte de l'image écrite non calculée".to_string()),
+    });
+    if let Err(e) = checked {
+        // Quelque chose est déjà sur la clé (table de partitions, premiers
+        // blocs) sans que l'image soit prouvée intacte : la clé ne doit pas
+        // démarrer (audit de sécurité du 2026-12-07, L10), quel que soit
+        // l'échec, annulation comprise.
+        if !touched {
+            return Err(e);
+        }
+        let wiped = match wipe_tables(&mut dev, size) {
+            Ok(()) => "clé rendue non démarrable",
+            Err(_) => "clé à effacer avant tout usage (effacement des tables impossible)",
+        };
+        return Err(format!("{e} ; {wiped}, recommencer"));
     }
     let expected = secmet_attest::hex(&hasher.finalize());
-    match source_digest {
-        Some(d) if d == expected_sha256 => {}
-        Some(_) => {
-            let wiped = match wipe_tables(&mut dev, size) {
-                Ok(()) => "rendue non démarrable",
-                Err(_) => "à effacer avant tout usage (effacement des tables impossible)",
-            };
-            return Err(format!(
-                "l'image a été modifiée depuis sa vérification : la clé écrite n'est pas sûre, \
-                 {wiped} ; recommencer avec une image vérifiée"
-            ));
-        }
-        None => return Err("empreinte de l'image écrite non calculée".to_string()),
-    }
 
     emit(&Event::Phase {
         phase: Phase::Flush,
@@ -599,6 +645,18 @@ mod tests {
         assert!(data[..1 << 20].iter().all(|&b| b == 0));
         assert!(data[data.len() - (1 << 20)..].iter().all(|&b| b == 0));
         assert!(data[(1 << 20)..(2 << 20)].iter().all(|&b| b == 0xAA));
+        // Taille multiple de 512 mais pas de 4096 : le dernier secteur aussi.
+        let size = (8u64 << 20) + 512;
+        std::fs::write(&path, vec![0xAAu8; size as usize]).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        wipe_tables(&mut f, size).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(data[data.len() - (1 << 20)..].iter().all(|&b| b == 0));
     }
 
     #[test]
