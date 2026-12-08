@@ -112,6 +112,9 @@ pub enum Guidance {
     RemoveForeignPassword,
     /// Brancher le disque en SATA natif plutôt que sur un pont USB.
     AttachNatively,
+    /// Retirer la zone cachée (HPA) : démarrer le poste sur la clé SecMet,
+    /// qui la retire au démarrage, puis relancer.
+    RemoveHiddenArea,
     /// Aucune : la cible ne propose rien de mieux.
     None,
 }
@@ -221,10 +224,17 @@ pub enum PlanNote {
     /// ne porte que sur celui ouvert (Format NVM sans FNA bit 1, écriture
     /// hôte) : les autres namespaces restent à traiter.
     NvmeOtherNamespacesUntouched,
-    /// Une zone cachée ATA (HPA que le disque refuse de retirer, ou DCO)
-    /// subsiste : aucune étape ne l'atteint avec certitude, l'effacement
-    /// ne peut être certifié (verdict « zone cachée non effacée »).
+    /// Une zone cachée ATA (HPA, ou DCO) subsiste : aucune étape ne
+    /// l'atteint avec certitude, l'effacement ne peut être certifié
+    /// (verdict « zone cachée non effacée »).
     HiddenAreaRemains,
+    /// La zone cachée comprend un DCO, que SecMet ne retire pas (la clé non
+    /// plus) : pas de voie logicielle, destruction requise. Sans cette note,
+    /// la zone est une HPA seule : à relancer après l'avoir retirée.
+    HiddenAreaDco,
+    /// Le disque annonce HPA ou DCO mais a refusé leur mesure : réserve sur
+    /// le certificat (zones cachées non contrôlées).
+    HiddenAreaUnchecked,
 }
 
 /// Raison de recommander la destruction physique après l'effacement.
@@ -427,8 +437,16 @@ pub fn decide(
     {
         notes.push(PlanNote::NvmeOtherNamespacesUntouched);
     }
-    if target.ata.is_some_and(|a| a.hidden.present()) {
-        notes.push(PlanNote::HiddenAreaRemains);
+    if let Some(hidden) = target.ata.map(|a| a.hidden) {
+        if hidden.present() {
+            notes.push(PlanNote::HiddenAreaRemains);
+        }
+        if hidden.dco_sectors() > 0 {
+            notes.push(PlanNote::HiddenAreaDco);
+        }
+        if hidden.unchecked() {
+            notes.push(PlanNote::HiddenAreaUnchecked);
+        }
     }
 
     Ok(Verdict::Ready(Box::new(ErasePlan {
@@ -778,6 +796,7 @@ mod tests {
             visible_sectors: 1000,
             native_sectors: Some(1200),
             factory_sectors: Some(1500),
+            probe_refused: false,
         };
         assert_eq!((area.hpa_sectors(), area.dco_sectors()), (200, 300));
         assert!(area.present());
@@ -809,6 +828,38 @@ mod tests {
             .unwrap(),
         );
         assert!(p.notes.contains(&PlanNote::HiddenAreaRemains));
+        assert!(p.notes.contains(&PlanNote::HiddenAreaDco));
+        // HPA seule : pas de note DCO.
+        if let Some(ata) = target.ata.as_mut() {
+            ata.hidden.factory_sectors = Some(1200);
+        }
+        let p = ready(
+            decide(
+                &target,
+                &Policy::nist_800_88_rev1(),
+                &Preferences::default(),
+            )
+            .unwrap(),
+        );
+        assert!(p.notes.contains(&PlanNote::HiddenAreaRemains));
+        assert!(!p.notes.contains(&PlanNote::HiddenAreaDco));
+        // Mesure refusée : réserve, pas de zone présumée.
+        if let Some(ata) = target.ata.as_mut() {
+            ata.hidden = HiddenArea {
+                visible_sectors: 1000,
+                probe_refused: true,
+                ..HiddenArea::default()
+            };
+        }
+        let p = ready(
+            decide(
+                &target,
+                &Policy::nist_800_88_rev1(),
+                &Preferences::default(),
+            )
+            .unwrap(),
+        );
+        assert_eq!(p.notes, [PlanNote::HiddenAreaUnchecked]);
     }
 
     fn ready(verdict: Verdict) -> ErasePlan {

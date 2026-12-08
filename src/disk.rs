@@ -244,6 +244,18 @@ impl Disk {
         !(self.size_bytes > 0 && size > 0 && self.size_bytes != size)
     }
 
+    /// Le disque a refusé la mesure de ses zones cachées (HPA/DCO).
+    pub fn hidden_area_unchecked(&self) -> bool {
+        self.verdict
+            .as_ref()
+            .and_then(|v| v.plan.as_ref())
+            .is_some_and(|p| {
+                p.notes
+                    .iter()
+                    .any(|n| n == helper_client::NOTE_HIDDEN_AREA_UNCHECKED)
+            })
+    }
+
     /// Un mot de passe ATA est posé : verrouillé, ou simplement actif.
     pub fn has_ata_password(&self) -> bool {
         self.is_locked == Some(true) || self.security_enabled == Some(true)
@@ -352,6 +364,11 @@ impl Disk {
                 {
                     text.push_str(&tr(
                         " — zone cachée (HPA/DCO) hors d'atteinte : effacement non certifiable",
+                    ));
+                }
+                if self.hidden_area_unchecked() {
+                    text.push_str(&tr(
+                        " — zones cachées (HPA/DCO) non contrôlées : le disque refuse leur mesure",
                     ));
                 }
                 if !plan.recommend_destroy.is_empty() {

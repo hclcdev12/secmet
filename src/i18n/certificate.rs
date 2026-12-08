@@ -29,6 +29,11 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "keine NIST-Kategorie vom Entscheidungsmodul gemeldet",
     ),
     (
+        "zones cachées du disque (HPA/DCO) non contrôlées : le disque a refusé leur mesure",
+        "hidden disk areas (HPA/DCO) not checked: the disk refused to report them",
+        "verborgene Bereiche des Datenträgers (HPA/DCO) nicht geprüft: der Datenträger hat ihre Messung verweigert",
+    ),
+    (
         "disque derrière un pont USB : aucune commande firmware envoyée",
         "disk behind a USB bridge: no firmware command sent",
         "Datenträger hinter einer USB-Brücke: kein Firmware-Befehl gesendet",

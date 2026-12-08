@@ -1405,6 +1405,7 @@ mod tests {
                 visible_sectors: BLOCKS,
                 native_sectors: Some(BLOCKS),
                 factory_sectors: Some(BLOCKS + 2048),
+                probe_refused: false,
             };
         }
         let mut plan = plan_for(&target, Preferences::default());
@@ -1423,6 +1424,26 @@ mod tests {
         assert_eq!(report.steps[0].outcome, Outcome::Success);
         assert_eq!(report.disposition, "destroy_required");
         assert_eq!(report.disposition_reasons, ["HiddenAreaNotErased"]);
+
+        // HPA seule : même effacement non certifié, mais à relancer depuis
+        // la clé SecMet (qui retire la HPA au démarrage).
+        let mut target = caps(false, false);
+        if let Some(ata) = target.ata.as_mut() {
+            ata.hidden = secmet_core::taxonomy::HiddenArea {
+                visible_sectors: BLOCKS,
+                native_sectors: Some(BLOCKS + 2048),
+                factory_sectors: Some(BLOCKS + 2048),
+                probe_refused: false,
+            };
+        }
+        let mut plan = plan_for(&target, Preferences::default());
+        small_sampling(&mut plan);
+        let report = run(&mut MemoryDisk::new(512, BLOCKS, 0x42), &plan);
+        assert_eq!(report.outcome, Outcome::Failed, "{report:?}");
+        assert_eq!(report.achieved_level, None);
+        assert_eq!(report.disposition, "retry");
+        assert_eq!(report.disposition_reasons, ["HiddenAreaNotErased"]);
+        assert_eq!(report.disposition_guidance, ["RemoveHiddenArea"]);
     }
 
     #[test]

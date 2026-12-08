@@ -656,6 +656,8 @@ pub const NOTE_NVME_OTHER_NAMESPACES: &str = "NvmeOtherNamespacesUntouched";
 
 /// Code de la limite « zone cachée ATA (HPA/DCO) hors d'atteinte ».
 pub const NOTE_HIDDEN_AREA: &str = "HiddenAreaRemains";
+/// Le disque a refusé la mesure de ses zones cachées.
+pub const NOTE_HIDDEN_AREA_UNCHECKED: &str = "HiddenAreaUnchecked";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct VerdictView {

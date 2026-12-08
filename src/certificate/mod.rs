@@ -158,6 +158,10 @@ pub struct DiskOperationRecord {
     /// 3… à chaque relance) : chaque passage a son propre certificat.
     #[serde(default, skip_serializing_if = "is_first_attempt")]
     pub attempt: u32,
+    /// Le disque a refusé la mesure de ses zones cachées (HPA/DCO) :
+    /// réserve sur le certificat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_area_unchecked: bool,
 }
 
 fn is_first_attempt(attempt: &u32) -> bool {
@@ -416,6 +420,7 @@ fn record_from_disk(disk: &Disk) -> DiskOperationRecord {
         root_traced: disk.root_traced,
         nvme_multiple_namespaces: disk.nvme_multiple_namespaces,
         attempt: 1,
+        hidden_area_unchecked: disk.hidden_area_unchecked(),
     }
 }
 
@@ -684,6 +689,7 @@ pub(crate) mod tests {
             root_traced: None,
             nvme_multiple_namespaces: false,
             attempt: 1,
+            hidden_area_unchecked: false,
             job: Some(JobOutcomeRecord {
                 disposition: if success {
                     "reusable"
@@ -850,6 +856,22 @@ pub(crate) mod tests {
         forget_disk_start("sdb");
         assert!(current_session().unwrap().disks.is_empty());
         clear_session();
+    }
+
+    #[test]
+    fn an_unchecked_hidden_area_is_a_reserve_on_the_certificate() {
+        let mut rec = record("sda", true);
+        let session = session_with(vec![rec.clone()]);
+        let reserve = "zones cachées du disque (HPA/DCO) non contrôlées";
+        let a = super::pdf::attestation_from_record(&session, &rec, "Op", "2026-01-01", Lang::Fr);
+        assert!(!a.erasure.caveats.iter().any(|c| c.contains(reserve)));
+        rec.hidden_area_unchecked = true;
+        let a = super::pdf::attestation_from_record(&session, &rec, "Op", "2026-01-01", Lang::Fr);
+        assert!(
+            a.erasure.caveats.iter().any(|c| c.contains(reserve)),
+            "{:?}",
+            a.erasure.caveats
+        );
     }
 
     #[test]

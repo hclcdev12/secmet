@@ -216,6 +216,9 @@ pub struct HiddenArea {
     pub native_sectors: Option<u64>,
     /// Capacité d'usine (DEVICE CONFIGURATION IDENTIFY), si lue.
     pub factory_sectors: Option<u64>,
+    /// Le disque annonce HPA ou DCO mais a refusé leur mesure : une zone
+    /// cachée peut exister sans qu'on le sache.
+    pub probe_refused: bool,
 }
 
 impl HiddenArea {
@@ -234,6 +237,11 @@ impl HiddenArea {
     /// Une zone cachée subsiste.
     pub fn present(&self) -> bool {
         self.hpa_sectors() > 0 || self.dco_sectors() > 0
+    }
+
+    /// Les zones cachées n'ont pas pu être contrôlées.
+    pub fn unchecked(&self) -> bool {
+        self.probe_refused && !self.present()
     }
 }
 

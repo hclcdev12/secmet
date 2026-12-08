@@ -264,16 +264,28 @@ pub fn classify_run(plan: &ErasePlan, steps: &[StepTrace]) -> FinalVerdict {
         .collect();
     let last = steps.last().map(|s| s.outcome);
     // Zone cachée hors d'atteinte : la partie visible a pu être effacée,
-    // mais pas le disque. Aucune catégorie, aucune voie logicielle dans
-    // SecMet (règle 2) ; un arrêt reste un arrêt.
+    // mais pas le disque. Aucune catégorie n'est revendiquée (la zone ne
+    // peut être ni atteinte ni vérifiée, NIST SP 800-88 Rev. 2 §4.5.2) ; un
+    // arrêt reste un arrêt.
+    // - HPA seule : une voie logicielle existe (clé SecMet, qui la retire
+    //   au démarrage) : à relancer, avec la consigne.
+    // - DCO : SecMet ne le retire pas, clé comprise : destruction requise.
+    // - Disque en mauvais état : destruction requise, comme sans zone.
     if plan
         .notes
         .contains(&crate::engine::PlanNote::HiddenAreaRemains)
         && !matches!(last, Some(StepOutcome::Cancelled))
     {
+        let dco = plan.notes.contains(&crate::engine::PlanNote::HiddenAreaDco);
         let mut reasons = health;
+        let condemned = dco || !reasons.is_empty();
         reasons.push(DispositionReason::HiddenAreaNotErased);
-        return FinalVerdict::new(Disposition::DestroyRequired, reasons);
+        return if condemned {
+            FinalVerdict::new(Disposition::DestroyRequired, reasons)
+        } else {
+            FinalVerdict::new(Disposition::Retry, reasons)
+                .with_guidance(vec![crate::engine::Guidance::RemoveHiddenArea])
+        };
     }
     match last {
         Some(StepOutcome::Success) => classify_success(plan, steps, health),
@@ -439,6 +451,7 @@ mod tests {
             visible_sectors: target.block_count,
             native_sectors: Some(native),
             factory_sectors: Some(factory),
+            probe_refused: false,
         };
         target.ata = Some(ata);
         target
@@ -446,13 +459,15 @@ mod tests {
 
     #[test]
     fn a_remaining_hidden_area_is_never_certified() {
-        // HPA non retirée (BIOS qui verrouille SET MAX) : la partie visible
-        // est effacée, le disque ne l'est pas.
+        // HPA non retirée (banc installé, sans `libata.ignore_hpa`) : la
+        // partie visible est effacée, le disque ne l'est pas. La clé SecMet
+        // retire la HPA : à relancer depuis la clé.
         let hpa = with_hidden(sata_hdd(), 1_200_000, 1_200_000);
         let p = plan(&hpa);
         let v = classify_run(&p, &[trace(host(), StepOutcome::Success)]);
-        assert_eq!(v.disposition, Disposition::DestroyRequired);
+        assert_eq!(v.disposition, Disposition::Retry);
         assert_eq!(v.reasons, [DispositionReason::HiddenAreaNotErased]);
+        assert_eq!(v.guidance, [crate::engine::Guidance::RemoveHiddenArea]);
         // DCO seul, sur un échec aussi.
         let dco = with_hidden(sata_ssd_sanitize(), 1_000_000, 1_100_000);
         let p = plan(&dco);

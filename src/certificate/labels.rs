@@ -125,6 +125,9 @@ pub fn guidance_label(code: &str) -> String {
         "SuspendToRam" => tr("dégeler par mise en veille"),
         "RemoveForeignPassword" => tr("retirer le mot de passe ATA posé par un tiers"),
         "AttachNatively" => tr("brancher le disque en SATA natif plutôt que sur un pont USB"),
+        "RemoveHiddenArea" => tr(
+            "démarrer le poste sur la clé SecMet, qui retire la zone cachée (HPA), puis relancer",
+        ),
         other => other.to_string(),
     }
 }

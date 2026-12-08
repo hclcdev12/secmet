@@ -165,6 +165,16 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "attach the disk natively over SATA rather than a USB bridge",
         "den Datenträger nativ per SATA statt über eine USB-Bridge anschließen",
     ),
+    (
+        "démarrer le poste sur la clé SecMet, qui retire la zone cachée (HPA), puis relancer",
+        "boot the computer from the SecMet key, which removes the hidden area (HPA), then run again",
+        "den Rechner vom SecMet-Stick starten, der den verborgenen Bereich (HPA) entfernt, dann erneut starten",
+    ),
+    (
+        "Le disque {disk} a changé depuis l'affichage de la liste (numéro de série affiché : {shown}, trouvé : {found}). Rien n'a été effacé. Rafraîchissez la liste, vérifiez le disque puis relancez.",
+        "Disk {disk} has changed since the list was shown (serial number shown: {shown}, found: {found}). Nothing was erased. Refresh the list, check the disk, then start again.",
+        "Der Datenträger {disk} hat sich seit der Anzeige der Liste geändert (angezeigte Seriennummer: {shown}, gefunden: {found}). Es wurde nichts gelöscht. Aktualisieren Sie die Liste, prüfen Sie den Datenträger und starten Sie erneut.",
+    ),
     ("Interrompu", "Interrupted", "Unterbrochen"),
     ("Échec", "Failed", "Fehlgeschlagen"),
     ("Échec effacement {disk}", "Erasure failed: {disk}", "Löschung fehlgeschlagen: {disk}"),
@@ -353,6 +363,11 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         " — zone cachée (HPA/DCO) hors d'atteinte : effacement non certifiable",
         " — hidden area (HPA/DCO) out of reach: erasure cannot be certified",
         " — verborgener Bereich (HPA/DCO) nicht erreichbar: Löschung nicht zertifizierbar",
+    ),
+    (
+        " — zones cachées (HPA/DCO) non contrôlées : le disque refuse leur mesure",
+        " — hidden areas (HPA/DCO) not checked: the disk refuses to report them",
+        " — verborgene Bereiche (HPA/DCO) nicht geprüft: der Datenträger verweigert ihre Messung",
     ),
     (
         " — autres espaces de noms du contrôleur non couverts",

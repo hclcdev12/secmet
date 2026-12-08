@@ -398,19 +398,20 @@ fn inspect_ata(
     }
     // Zones cachées : capacité native (HPA) et d'usine (DCO). Une lecture
     // refusée (pont USB, DCO gelé par le BIOS) laisse la valeur inconnue :
-    // rien n'est supposé.
+    // aucune zone n'est supposée, mais le certificat porte la réserve
+    // « zones cachées non contrôlées ».
+    let native_sectors = identify
+        .hpa_supported
+        .then(|| ata.native_max_sectors(identify.lba48).ok());
+    let factory_sectors = identify
+        .dco_supported
+        .then(|| ata.dco_identify().ok().map(|d| d.factory_sectors));
     let hidden = secmet_core::taxonomy::HiddenArea {
         visible_sectors: identify.sectors,
-        native_sectors: if identify.hpa_supported {
-            ata.native_max_sectors(identify.lba48).ok()
-        } else {
-            None
-        },
-        factory_sectors: if identify.dco_supported {
-            ata.dco_identify().ok().map(|d| d.factory_sectors)
-        } else {
-            None
-        },
+        native_sectors: native_sectors.flatten(),
+        factory_sectors: factory_sectors.flatten(),
+        probe_refused: matches!(native_sectors, Some(None))
+            || matches!(factory_sectors, Some(None)),
     };
     caps.ata = Some(from_device::ata_caps(&identify, sanitize, hidden));
     caps.health = from_device::ata_health(smart_status, smart_attributes);
