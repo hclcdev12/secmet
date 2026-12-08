@@ -6,8 +6,11 @@
 //! Sans argument : interface graphique. En ligne de commande :
 //!
 //! ```text
-//! secmet-consolidate --out <dossier> [--lang fr|en|de] <lot ou export>...
+//! secmet-consolidate --out <dossier> [--lang fr|en|de] [--allow-untrusted] <lot ou export>...
 //! ```
+//! Une alerte de confiance (clé de signature inconnue, aucune liste de
+//! confiance) arrête le regroupement, code 1, sauf avec `--allow-untrusted`
+//! (audit de sécurité du 2026-12-07, L4) : un script ne la verrait pas.
 //! Chaque chemin est le dossier d'un lot clôturé (`SECMET-EXP/<LOT>/`) ou
 //! la partition d'export d'une clé entière (ses lots sont pris).
 //! `--licenses` : mentions légales et avis de licences tierces
@@ -50,16 +53,18 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str =
-    "usage : secmet-consolidate --out <dossier> [--lang fr|en|de] <lot ou partition d'export>...";
+    "usage : secmet-consolidate --out <dossier> [--lang fr|en|de] [--allow-untrusted] <lot ou partition d'export>...";
 
 fn cli(args: &[String]) -> ExitCode {
     let mut out: Option<PathBuf> = None;
     let mut lang = Lang::Fr;
+    let mut allow_untrusted = false;
     let mut sources = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => out = it.next().map(PathBuf::from),
+            "--allow-untrusted" => allow_untrusted = true,
             "--lang" => {
                 lang = match it.next().map(String::as_str) {
                     Some("fr") => Lang::Fr,
@@ -120,6 +125,13 @@ fn cli(args: &[String]) -> ExitCode {
     }
     for w in &grouping.warnings {
         eprintln!("ATTENTION  {w}");
+    }
+    if !grouping.alerts.is_empty() && !allow_untrusted {
+        eprintln!(
+            "Regroupement abandonné : alerte de confiance ci-dessus. Inscrivez les clés dans \
+             trusted-keys, ou relancez avec --allow-untrusted pour regrouper quand même."
+        );
+        return ExitCode::FAILURE;
     }
     match job::write(&grouping, &out, lang) {
         Ok(w) => {

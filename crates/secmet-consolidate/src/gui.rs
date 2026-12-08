@@ -40,6 +40,13 @@ pub fn run() -> Result<(), String> {
     .map_err(|e| format!("interface graphique : {e}"))
 }
 
+/// Alertes de la synthèse pour les dossiers refusés.
+fn refusal_alerts(refused: &[String]) -> impl Iterator<Item = String> + '_ {
+    refused
+        .iter()
+        .map(|r| format!("dossier refusé, absent de ce regroupement : {r}"))
+}
+
 /// Dossier proposé pour les regroupements : `Documents/SecMet-Regroupements`.
 fn default_destination() -> PathBuf {
     dirs::document_dir()
@@ -101,10 +108,18 @@ impl App {
         self.grouping = if self.lots.is_empty() {
             None
         } else {
-            Some(consolidation::build(
-                self.lots.clone(),
-                &secmet_attest::sign::default_trusted_keys(),
-            ))
+            Some(
+                consolidation::build(
+                    self.lots.clone(),
+                    &secmet_attest::sign::default_trusted_keys(),
+                )
+                .map(|mut g| {
+                    // Un dossier refusé manque au livrable : la synthèse le
+                    // dit, en rouge (audit de logique du 2026-12-08, M8).
+                    g.alerts.extend(refusal_alerts(&self.refused));
+                    g
+                }),
+            )
         };
     }
 
@@ -251,7 +266,14 @@ impl App {
                 .num_columns(6)
                 .spacing([14.0, 4.0])
                 .show(ui, |ui| {
-                    for h in ["Lot", "Clé", "Opérateur", "Référence client", "Disques", ""] {
+                    for h in [
+                        "Lot",
+                        "Clé",
+                        "Opérateur",
+                        "Référence client",
+                        "Certificats",
+                        "",
+                    ] {
                         ui.label(egui::RichText::new(h).strong());
                     }
                     ui.end_row();
@@ -288,9 +310,10 @@ impl App {
             for r in &self.refused {
                 ui.colored_label(RED, r);
             }
-            if ui.small_button("Effacer ces messages").clicked() {
-                self.refused.clear();
-            }
+            ui.weak(
+                "Ces dossiers ne seront pas regroupés, et la synthèse le signalera. Pour les \
+                 inclure : corrigez-les, puis « Tout retirer » et ajoutez à nouveau.",
+            );
         }
     }
 
@@ -324,7 +347,7 @@ impl App {
                         },
                         format!("Échecs : {}", t.failed),
                     );
-                    ui.label(format!("Repassés (non comptés) : {}", t.redone));
+                    ui.label(format!("Disques repassés : {}", t.redone));
                     if t.destroy > 0 {
                         ui.colored_label(RED, format!("À détruire : {}", t.destroy));
                     }

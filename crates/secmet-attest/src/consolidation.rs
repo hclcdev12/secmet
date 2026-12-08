@@ -54,6 +54,10 @@ pub struct SourceFile {
     /// clé publique jointe. Les PDF et autres fichiers ne le sont pas : ce
     /// sont des copies de lecture, qui ont pu être modifiées.
     pub signed: bool,
+    /// Contenu exact vérifié (fichiers signés) : c'est lui qui est haché et
+    /// écrit dans le regroupement, pas une seconde lecture du support
+    /// (audit de sécurité du 2026-12-07, L2).
+    pub verified: Option<Vec<u8>>,
 }
 
 /// Un lot clôturé, vérifié.
@@ -192,6 +196,7 @@ fn lot_files(root: &Path, rel: &Path, files: &mut Vec<SourceFile>) -> Result<(),
                 path,
                 sha256,
                 signed: false,
+                verified: None,
             });
         }
     }
@@ -218,6 +223,9 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
         .map_err(|e| format!("{} : manifeste illisible ({e})", manifest_path.display()))?;
     manifest::verify_manifest(&signed, &[])
         .map_err(|e| format!("{} : {e}", manifest_path.display()))?;
+    // Octets vérifiés, par chemin : ce sont eux qui sont recopiés.
+    let mut verified: HashMap<PathBuf, Vec<u8>> = HashMap::new();
+    verified.insert(manifest_path.clone(), text.into_bytes());
 
     let mut certificates = Vec::with_capacity(signed.payload.certificates.len());
     for entry in &signed.payload.certificates {
@@ -239,6 +247,7 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
             ));
         }
         certificates.push(envelope);
+        verified.insert(path, text.into_bytes());
     }
     let problems =
         manifest::reconcile(&signed.payload, &certificates).map_err(|e| e.to_string())?;
@@ -261,10 +270,14 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
     );
     for f in &mut files {
         f.signed = checked.contains(&f.path);
+        if let Some(bytes) = verified.remove(&f.path) {
+            f.sha256 = sha256_hex(&bytes);
+            f.verified = Some(bytes);
+        }
     }
     // La clé publique jointe doit être celle qui a signé le lot : le
     // client l'inscrit dans sa liste de confiance.
-    for f in files.iter().filter(|f| {
+    for f in files.iter_mut().filter(|f| {
         f.name
             .rsplit('/')
             .next()
@@ -277,6 +290,9 @@ pub fn load_lot(dir: &Path) -> Result<SourceLot, String> {
                 f.path.display()
             ));
         }
+        let bytes = text.into_bytes();
+        f.sha256 = sha256_hex(&bytes);
+        f.verified = Some(bytes);
     }
     for f in files.iter_mut().filter(|f| f.name.ends_with(".pub")) {
         f.signed = f
@@ -305,8 +321,11 @@ pub struct Discovered {
 /// Lots trouvés dans `dir` : le dossier lui-même s'il porte un manifeste
 /// (à plat ou dans `preuves/`), sinon ses sous-dossiers directs qui en
 /// portent un (la
-/// partition SECMET-EXP d'une clé entière). Les sous-dossiers sans
-/// manifeste (certificats hors lot) sont ignorés.
+/// partition SECMET-EXP d'une clé entière). Un sous-dossier de lot
+/// (`L-…`, ou rangé en `groupe/`, `preuves/`) sans manifeste est refusé :
+/// lot non clôturé ou copie vers l'export interrompue, il manquerait au
+/// livrable sans que rien ne le dise (audit de logique du 2026-12-08, M7).
+/// Les autres (certificats hors lot `SEC-…`) sont ignorés.
 pub fn discover(dir: &Path) -> Discovered {
     let mut out = Discovered::default();
     match lot_manifest(dir) {
@@ -341,6 +360,11 @@ pub fn discover(dir: &Path) -> Discovered {
                 Ok(lot) => out.lots.push(lot),
                 Err(e) => out.refused.push(e),
             },
+            Ok(None) if looks_like_lot(&sub) => out.refused.push(format!(
+                "{} : dossier de lot sans manifeste (lot non clôturé, ou copie vers l'export \
+                 interrompue) : clôturez-le, ou recopiez-le depuis SecMet",
+                sub.display()
+            )),
             Ok(None) => {}
             Err(e) => out.refused.push(e),
         }
@@ -352,6 +376,17 @@ pub fn discover(dir: &Path) -> Discovered {
         ));
     }
     out
+}
+
+/// Dossier de lot livré, d'après son nom (`L-…`) ou son rangement.
+fn looks_like_lot(dir: &Path) -> bool {
+    let named = dir
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("L-"));
+    named
+        || [layout::GROUPED_DIR, layout::PROOFS_DIR]
+            .iter()
+            .any(|d| dir.join(d).is_dir())
 }
 
 /// Sort d'un certificat dans le regroupement.
@@ -375,6 +410,10 @@ pub struct Entry {
     pub cert: usize,
     /// Compté ou repassé.
     pub status: EntryStatus,
+    /// Disque compté à détruire physiquement : son certificat le dit, ou,
+    /// faute de passage réussi, un autre passage du même disque l'a dit
+    /// (un nouvel échec n'efface pas un « destruction requise »).
+    pub destroy: bool,
 }
 
 /// Bilan chiffré.
@@ -386,11 +425,12 @@ pub struct Totals {
     pub success: usize,
     /// Comptés et échoués ou interrompus.
     pub failed: usize,
-    /// Certificats non comptés car le disque a été repassé.
+    /// Disques passés plusieurs fois (un seul passage compté).
     pub redone: usize,
     /// Comptés et à détruire physiquement.
     pub destroy: usize,
-    /// Disques sans numéro de série (aucun dédoublonnage possible).
+    /// Certificats de disques sans numéro de série (aucun dédoublonnage
+    /// possible : un disque passé deux fois compte deux fois).
     pub no_serial: usize,
     /// Machines distinctes (voir [`Grouping::machines`]).
     pub machines: usize,
@@ -665,7 +705,10 @@ pub fn build(mut lots: Vec<SourceLot>, trusted: &[String]) -> Result<Grouping, S
         }
     }
     let mut redone: HashMap<(usize, usize), String> = HashMap::new();
-    for members in groups.values().filter(|m| m.len() > 1) {
+    let mut inherited_destroy: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut groups: Vec<_> = groups.into_iter().filter(|(_, m)| m.len() > 1).collect();
+    groups.sort();
+    for (_, members) in &groups {
         let cert = |&(li, ci): &(usize, usize)| &lots[li].certificates[ci];
         let winner = members
             .iter()
@@ -679,6 +722,58 @@ pub fn build(mut lots: Vec<SourceLot>, trusted: &[String]) -> Result<Grouping, S
         if let Some(w) = winner {
             let won = cert(&w);
             let by = won.payload.certificate_id.clone();
+            let label = format!(
+                "disque {} {}",
+                won.payload.disk.model.trim(),
+                won.payload.disk.serial.trim()
+            );
+            let destroys = |c: &SignedAttestation| {
+                c.payload
+                    .erasure
+                    .disposition
+                    .is_some_and(Disposition::destroy)
+            };
+            // Aucun passage réussi : un « à détruire » d'un autre passage
+            // reste (audit de logique du 2026-12-08, L1).
+            if won.payload.erasure.outcome != Outcome::Success && !destroys(won) {
+                if let Some(d) = members.iter().find(|m| destroys(cert(m))) {
+                    inherited_destroy.insert(w);
+                    warnings.push(format!(
+                        "{label} : le passage {} (lot {}) le déclare à détruire, le dernier \
+                         passage {by} (lot {}) ne réussit pas : il reste compté à détruire",
+                        cert(d).payload.certificate_id,
+                        lots[d.0].lot_id(),
+                        lots[w.0].lot_id()
+                    ));
+                }
+            }
+            // Plusieurs succès sous des clés différentes : le plus récent
+            // compte, d'après l'horloge de chaque clé (audit de sécurité du
+            // 2026-12-07, L5) ; à vérifier si ces horloges divergent.
+            let successes: Vec<&(usize, usize)> = members
+                .iter()
+                .filter(|m| cert(m).payload.erasure.outcome == Outcome::Success)
+                .collect();
+            if successes.iter().any(|m| cert(m).key_id != won.key_id) {
+                let list: Vec<String> = successes
+                    .iter()
+                    .map(|m| {
+                        let c = cert(m);
+                        format!(
+                            "{} (lot {}, clé {}, {})",
+                            c.payload.certificate_id,
+                            lots[m.0].lot_id(),
+                            c.key_id,
+                            instant(c)
+                        )
+                    })
+                    .collect();
+                warnings.push(format!(
+                    "{label} : effacé avec succès sous plusieurs clés ({}) ; {by} est compté, le \
+                     plus récent d'après l'horloge de chaque clé",
+                    list.join(", ")
+                ));
+            }
             for m in members.iter().filter(|m| **m != w) {
                 redone.insert(*m, by.clone());
                 // Un échec effacé du bilan se dit, avec la clé si elle change.
@@ -711,13 +806,22 @@ pub fn build(mut lots: Vec<SourceLot>, trusted: &[String]) -> Result<Grouping, S
         .iter()
         .enumerate()
         .flat_map(|(li, lot)| (0..lot.certificates.len()).map(move |ci| (li, ci)))
-        .map(|(li, ci)| Entry {
-            lot: li,
-            cert: ci,
-            status: match redone.get(&(li, ci)) {
-                Some(by) => EntryStatus::Redone { by: by.clone() },
-                None => EntryStatus::Counted,
-            },
+        .map(|(li, ci)| {
+            let counted = !redone.contains_key(&(li, ci));
+            let own = lots[li].certificates[ci]
+                .payload
+                .erasure
+                .disposition
+                .is_some_and(Disposition::destroy);
+            Entry {
+                lot: li,
+                cert: ci,
+                status: match redone.get(&(li, ci)) {
+                    Some(by) => EntryStatus::Redone { by: by.clone() },
+                    None => EntryStatus::Counted,
+                },
+                destroy: counted && (own || inherited_destroy.contains(&(li, ci))),
+            }
         })
         .collect();
     // Confiance : chaque clé doit être dans la liste du poste.
@@ -763,10 +867,14 @@ pub fn build(mut lots: Vec<SourceLot>, trusted: &[String]) -> Result<Grouping, S
     let mut grouping = grouping;
     if no_serial > 0 {
         grouping.warnings.push(if no_serial == 1 {
-            "1 disque sans numéro de série exploitable : un éventuel repassage ne peut pas être repéré".into()
+            "1 certificat porte un disque sans numéro de série exploitable : un éventuel \
+             repassage ne peut pas être repéré"
+                .into()
         } else {
             format!(
-                "{no_serial} disques sans numéro de série exploitable : un éventuel repassage ne peut pas être repéré"
+                "{no_serial} certificats portent un disque sans numéro de série exploitable : un \
+                 éventuel repassage ne peut pas être repéré (un disque passé deux fois compte \
+                 deux fois)"
             )
         });
     }
@@ -788,7 +896,6 @@ impl Grouping {
                 t.no_serial += 1;
             }
             if e.status != EntryStatus::Counted {
-                t.redone += 1;
                 continue;
             }
             t.disks += 1;
@@ -797,10 +904,21 @@ impl Grouping {
             } else {
                 t.failed += 1;
             }
-            if a.erasure.disposition.is_some_and(Disposition::destroy) {
+            if e.destroy {
                 t.destroy += 1;
             }
         }
+        // Disques repassés : chacun compte une fois, quel que soit le
+        // nombre de passages.
+        t.redone = self
+            .entries
+            .iter()
+            .filter_map(|e| match &e.status {
+                EntryStatus::Redone { by } => Some(by.as_str()),
+                EntryStatus::Counted => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .len();
         t.machines = self.machines().len();
         t
     }
@@ -1008,6 +1126,9 @@ pub struct IndexEntry {
     /// Pour un disque repassé : certificat retenu.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaced_by: Option<String>,
+    /// Disque compté à détruire physiquement (voir [`Entry::destroy`]).
+    #[serde(default)]
+    pub destroy: bool,
 }
 
 impl Grouping {
@@ -1063,6 +1184,7 @@ impl Grouping {
                         machine_model: machine_label(&a.bench.manufacturer, &a.bench.model),
                         status: status.to_string(),
                         replaced_by,
+                        destroy: e.destroy,
                     }
                 })
                 .collect(),
@@ -1139,8 +1261,14 @@ pub fn write(
                 if let Some(p) = target.parent() {
                     fs::create_dir_all(p).map_err(|e| format!("{} : {e}", p.display()))?;
                 }
-                fs::copy(&file.path, &target)
-                    .map_err(|e| format!("{} : {e}", file.path.display()))?;
+                match &file.verified {
+                    Some(bytes) => fs::write(&target, bytes)
+                        .map_err(|e| format!("{} : {e}", target.display()))?,
+                    None => {
+                        fs::copy(&file.path, &target)
+                            .map_err(|e| format!("{} : {e}", file.path.display()))?;
+                    }
+                }
                 let copied =
                     sha256_file_hex(&target).map_err(|e| format!("{} : {e}", target.display()))?;
                 if copied != file.sha256 {
@@ -1208,6 +1336,20 @@ pub(crate) mod tests {
         disks: &[(&str, bool, &str)],
         tag: &str,
     ) -> PathBuf {
+        write_lot_edited(root, seed, lot_id, reference, disks, tag, |_, _| {})
+    }
+
+    /// [`write_lot_tagged`], chaque attestation retouchée par `edit`
+    /// (indice du disque) avant signature.
+    pub fn write_lot_edited(
+        root: &Path,
+        seed: u8,
+        lot_id: &str,
+        reference: &str,
+        disks: &[(&str, bool, &str)],
+        tag: &str,
+        edit: impl Fn(usize, &mut crate::model::Attestation),
+    ) -> PathBuf {
         let identity = SigningIdentity::from_seed(&[seed; 32]);
         let dir = root.join(lot_id);
         // Rangé comme la clôture de SecMet : groupe/, certificats/, preuves/.
@@ -1229,6 +1371,7 @@ pub(crate) mod tests {
                 a.erasure.outcome = Outcome::Failed;
                 a.erasure.nist_level = crate::model::NistLevel::NotClassified;
             }
+            edit(i, &mut a);
             let env = identity.sign(&a).unwrap();
             put(
                 &format!("{}.json", safe_filename(&a.certificate_id)),
@@ -1391,6 +1534,163 @@ pub(crate) mod tests {
         assert!(found.refused.is_empty());
         // Le dossier d'un lot donné directement.
         assert_eq!(discover(&tmp.path().join("L-A")).lots.len(), 1);
+    }
+
+    /// Audit de logique du 2026-12-08, M7 : un lot dont la copie vers
+    /// l'export s'est arrêtée avant le manifeste n'est pas oublié en silence.
+    #[test]
+    fn a_lot_folder_without_its_manifest_is_refused_not_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "X",
+            &[("S1", true, "2026-11-26 10:00:00")],
+        );
+        let b = write_lot(
+            tmp.path(),
+            1,
+            "L-B",
+            "X",
+            &[("S2", true, "2026-11-26 11:00:00")],
+        );
+        fs::remove_file(b.join(layout::place(&format!("L-B{MANIFEST_SUFFIX}")))).unwrap();
+        fs::create_dir_all(tmp.path().join("SEC-20261126-ZZZZ")).unwrap();
+        let found = discover(tmp.path());
+        assert_eq!(found.lots.len(), 1);
+        assert_eq!(found.refused.len(), 1, "{:?}", found.refused);
+        assert!(found.refused[0].contains("L-B"));
+        assert!(found.refused[0].contains("sans manifeste"));
+    }
+
+    /// Audit de logique du 2026-12-08, L1 : un nouvel échec n'efface pas un
+    /// « destruction requise » ; le disque se lit dans l'index.
+    #[test]
+    fn a_later_failure_keeps_an_earlier_destroy_verdict() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = write_lot_edited(
+            tmp.path(),
+            1,
+            "L-A",
+            "M",
+            &[("S1", false, "2026-11-26 10:00:00")],
+            "L-A",
+            |_, a| a.erasure.disposition = Some(Disposition::DestroyRequired),
+        );
+        let b = write_lot_edited(
+            tmp.path(),
+            2,
+            "L-B",
+            "M",
+            &[("S1", false, "2026-11-26 14:00:00")],
+            "L-B",
+            |_, a| {
+                a.bench.serial = "PC-S1".into();
+                a.erasure.disposition = Some(Disposition::Retry);
+            },
+        );
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust()).unwrap();
+        let t = g.totals();
+        assert_eq!((t.disks, t.failed, t.destroy, t.redone), (1, 1, 1, 1));
+        assert!(
+            g.warnings
+                .iter()
+                .any(|w| w.contains("reste compté à détruire")),
+            "{:?}",
+            g.warnings
+        );
+        let index = g.index("2026-11-27 09:00:00", "test");
+        let counted: Vec<_> = index
+            .entries
+            .iter()
+            .filter(|e| e.status == "counted")
+            .collect();
+        assert_eq!(counted.len(), 1);
+        assert!(counted[0].destroy);
+    }
+
+    /// Audit de sécurité du 2026-12-07, L5 : deux succès sous deux clés,
+    /// départagés par leurs horloges, se signalent.
+    #[test]
+    fn two_successes_under_two_keys_warn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "M",
+            &[("S1", true, "2026-11-26 10:00:00")],
+        );
+        let b = write_lot(
+            tmp.path(),
+            2,
+            "L-B",
+            "M",
+            &[("S1", true, "2026-11-26 14:00:00")],
+        );
+        let g = build(vec![load_lot(&a).unwrap(), load_lot(&b).unwrap()], &trust()).unwrap();
+        assert_eq!(g.totals().redone, 1);
+        assert!(
+            g.warnings.iter().any(
+                |w| w.contains("sous plusieurs clés") && w.contains("SEC-L-B-0-sda est compté")
+            ),
+            "{:?}",
+            g.warnings
+        );
+    }
+
+    /// Un disque passé trois fois est un disque repassé, pas deux.
+    #[test]
+    fn a_disk_passed_three_times_is_one_redone_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = write_lot(
+            tmp.path(),
+            1,
+            "L-A",
+            "M",
+            &[
+                ("S1", false, "2026-11-26 10:00:00"),
+                ("S1", false, "2026-11-26 11:00:00"),
+                ("S1", true, "2026-11-26 12:00:00"),
+            ],
+        );
+        let g = build(vec![load_lot(&a).unwrap()], &trust()).unwrap();
+        let t = g.totals();
+        assert_eq!((t.disks, t.success, t.redone), (1, 1, 1));
+    }
+
+    /// Audit de sécurité du 2026-12-07, L2 : ce qui est recopié est ce qui a
+    /// été vérifié, pas une seconde lecture du support.
+    #[test]
+    fn the_verified_bytes_are_the_ones_written() {
+        let src = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let a = write_lot(
+            src.path(),
+            1,
+            "L-A",
+            "M",
+            &[("S1", true, "2026-11-26 10:00:00")],
+        );
+        let lot = load_lot(&a).unwrap();
+        let cert = a.join(layout::place("SEC-L-A-0-sda.json"));
+        let original = fs::read(&cert).unwrap();
+        // Le support rend autre chose à la seconde lecture.
+        fs::write(&cert, b"{\"falsifie\": true}").unwrap();
+        let g = build(vec![lot], &trust()).unwrap();
+        let w = write(&g, out.path(), "2026-11-27 09:00:00", "test", |_| {
+            Ok(b"%PDF".to_vec())
+        })
+        .unwrap();
+        let file = g.lots[0]
+            .files
+            .iter()
+            .find(|f| f.name.ends_with("SEC-L-A-0-sda.json"))
+            .unwrap();
+        assert!(file.signed);
+        let copied = fs::read(w.dir.join(g.source_path(0, file))).unwrap();
+        assert_eq!(copied, original);
     }
 
     #[test]

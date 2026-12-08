@@ -53,6 +53,8 @@ struct GroupTexts {
     machine_ref: &'static str,
     disk_columns: [&'static str; 7],
     redone_tag: &'static str,
+    /// Ajouté au résultat d'un disque compté à détruire.
+    destroy_tag: &'static str,
     /// `{id}`.
     redone_by: &'static str,
     warnings_title: &'static str,
@@ -89,11 +91,19 @@ const FR: GroupTexts = GroupTexts {
     destroy: "À détruire",
     machines: "Machines",
     lots_title: "Lots regroupés",
-    lot_columns: ["LOT", "CLÉ", "OPÉRATEUR", "CLÔTURE", "DISQUES", "LOGICIEL"],
+    lot_columns: [
+        "LOT",
+        "CLÉ",
+        "OPÉRATEUR",
+        "CLÔTURE",
+        "CERTIFICATS",
+        "LOGICIEL",
+    ],
     machines_title: "Machines",
     machines_intro: "Une ligne par machine, triées par numéro de série : à comparer à \
-                     l'inventaire pour repérer une machine manquante. La colonne PC du tableau \
-                     des disques renvoie à cette liste.",
+                     l'inventaire pour repérer une machine manquante. Une machine sans numéro \
+                     de série exploitable compte une fois par session d'effacement. La colonne \
+                     PC du tableau des disques renvoie à cette liste.",
     machine_columns: [
         "N° DE SÉRIE",
         "CONSTRUCTEUR ET MODÈLE",
@@ -114,6 +124,7 @@ const FR: GroupTexts = GroupTexts {
         "CERTIFICAT",
     ],
     redone_tag: "Repassé",
+    destroy_tag: "à détruire",
     redone_by: "remplacé par {id}",
     warnings_title: "Avertissements",
     files_title: "Fichiers joints",
@@ -152,10 +163,18 @@ const EN: GroupTexts = GroupTexts {
     destroy: "To destroy",
     machines: "Machines",
     lots_title: "Grouped lots",
-    lot_columns: ["LOT", "KEY", "OPERATOR", "CLOSED", "DISKS", "SOFTWARE"],
+    lot_columns: [
+        "LOT",
+        "KEY",
+        "OPERATOR",
+        "CLOSED",
+        "CERTIFICATES",
+        "SOFTWARE",
+    ],
     machines_title: "Machines",
     machines_intro: "One row per machine, sorted by serial number: compare it with the \
-                     inventory to spot a missing machine. The PC column of the disk table \
+                     inventory to spot a missing machine. A machine with no usable serial \
+                     number counts once per erasure session. The PC column of the disk table \
                      refers to this list.",
     machine_columns: [
         "SERIAL NUMBER",
@@ -177,6 +196,7 @@ const EN: GroupTexts = GroupTexts {
         "CERTIFICATE",
     ],
     redone_tag: "Redone",
+    destroy_tag: "to destroy",
     redone_by: "replaced by {id}",
     warnings_title: "Warnings",
     files_title: "Attached files",
@@ -207,7 +227,7 @@ const DE: GroupTexts = GroupTexts {
     lots: "Lose",
     keys: "Schlüssel",
     card_totals: "Bilanz",
-    disks: "Datenträger",
+    disks: "Datenträger (eindeutig)",
     success: "Erfolgreich",
     failed: "Fehlschläge",
     redone: "Wiederholt",
@@ -219,17 +239,18 @@ const DE: GroupTexts = GroupTexts {
         "SCHLÜSSEL",
         "BEDIENER",
         "ABSCHLUSS",
-        "DISKS",
+        "ZERTIFIKATE",
         "SOFTWARE",
     ],
     machines_title: "Geräte",
     machines_intro: "Eine Zeile je Gerät, nach Seriennummer sortiert: mit dem Inventar \
-                     abgleichen, um ein fehlendes Gerät zu erkennen. Die Spalte PC der \
+                     abgleichen, um ein fehlendes Gerät zu erkennen. Ein Gerät ohne verwertbare \
+                     Seriennummer zählt einmal je Löschsitzung. Die Spalte PC der \
                      Datenträgertabelle verweist auf diese Liste.",
     machine_columns: [
         "SERIENNUMMER",
         "HERSTELLER UND MODELL",
-        "DISKS",
+        "DATENTRÄGER",
         "ERGEBNIS",
         "LOS",
     ],
@@ -246,6 +267,7 @@ const DE: GroupTexts = GroupTexts {
         "ZERTIFIKAT",
     ],
     redone_tag: "Wiederholt",
+    destroy_tag: "zu vernichten",
     redone_by: "ersetzt durch {id}",
     warnings_title: "Hinweise",
     files_title: "Beigefügte Dateien",
@@ -272,12 +294,13 @@ fn group_texts(lang: Lang) -> &'static GroupTexts {
 }
 
 /// Lots : n°, lot, clé, opérateur, clôture, disques, logiciel.
-const LOT_W: [f64; 7] = [22.0, 80.0, 80.0, 82.0, 90.0, 42.0, 115.0];
+// Colonne CERTIFICATS / ZERTIFIKATE : son en-tête tient sur une ligne.
+const LOT_W: [f64; 7] = [22.0, 80.0, 80.0, 82.0, 90.0, 62.0, 95.0];
 /// Disques : n°, modèle, série, taille, méthode, résultat, lot, certificat.
 const DISK_W: [f64; 9] = [18.0, 20.0, 62.0, 72.0, 36.0, 104.0, 44.0, 80.0, 75.0];
 
 /// Machines : n°, série, constructeur et modèle, disques, résultat, lots.
-const MACHINE_W: [f64; 6] = [22.0, 120.0, 165.0, 46.0, 58.0, 100.0];
+const MACHINE_W: [f64; 6] = [22.0, 120.0, 151.0, 60.0, 58.0, 100.0];
 /// Fichiers : chemin, empreinte.
 const FILE_W: [f64; 2] = [290.0, 221.0];
 /// Aucune colonne « résultat » colorée.
@@ -660,11 +683,18 @@ pub fn render_grouping(
         .enumerate()
         .map(|(i, e)| {
             let a = &grouping.certificate(e).payload;
-            let (result, color) = match (&e.status, a.erasure.outcome) {
+            let (result, mut color) = match (&e.status, a.erasure.outcome) {
                 (EntryStatus::Redone { .. }, _) => (g.redone_tag, MUTED),
                 (_, Outcome::Success) => (t.lot_success, GREEN),
                 (_, Outcome::Failed) => (t.lot_failed, RED),
                 (_, Outcome::Cancelled) => (t.lot_cancelled, AMBER),
+            };
+            // « À détruire » se lit disque par disque, pas seulement au bilan.
+            let result = if e.destroy {
+                color = RED;
+                format!("{result} · {}", g.destroy_tag)
+            } else {
+                result.to_string()
             };
             let method = if a.erasure.outcome == Outcome::Success {
                 format!(
@@ -687,7 +717,7 @@ pub fn render_grouping(
                     or_dash(&a.disk.serial),
                     or_dash(&a.disk.capacity),
                     method,
-                    result.to_string(),
+                    result,
                     grouping.lots[e.lot].lot_id().to_string(),
                     certificate,
                 ],
@@ -747,6 +777,31 @@ mod tests {
     use super::*;
     use crate::consolidation::{build, load_lot, tests::write_lot};
     use crate::pdf::page_count;
+
+    /// Chaque en-tête de colonne tient sur sa ligne, dans les trois langues.
+    #[test]
+    fn column_titles_fit_their_columns() {
+        let mut too_wide = Vec::new();
+        for g in [&FR, &EN, &DE] {
+            let tables: [(&[&str], &[f64]); 3] = [
+                (&g.lot_columns, &LOT_W[1..]),
+                (&g.machine_columns, &MACHINE_W[1..]),
+                (&g.disk_columns, &DISK_W[2..]),
+            ];
+            for (titles, widths) in tables {
+                for (t, w) in titles.iter().zip(widths) {
+                    if Font::Bold.width(7.0, t) > w - 4.0 {
+                        too_wide.push(format!(
+                            "{t} ({:.0} > {})",
+                            Font::Bold.width(7.0, t),
+                            w - 4.0
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(too_wide.is_empty(), "{too_wide:?}");
+    }
 
     fn grouping(disks_per_lot: usize) -> (tempfile::TempDir, Grouping) {
         let tmp = tempfile::tempdir().unwrap();
