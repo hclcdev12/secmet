@@ -48,8 +48,17 @@ if [[ -f "$KEY" ]]; then
     ( cd "$ROOT_DIR" && cargo build -q --release -p secmet-attest --bin secmet-release )
     RELEASE="$ROOT_DIR/target/release/secmet-release"
 fi
+# La clé exige que le champ Version du paquet porte la version de son
+# dossier (audit du 2026-12-01, point 6) : le .deb est réempaqueté sous
+# 9.9.8 et 9.9.9, contenu inchangé.
+command -v dpkg-deb >/dev/null || fail "dpkg-deb requis (paquet dpkg)"
+distro=$(basename "$deb" | sed 's/^secmet_[^~]*~\([^_]*\)_amd64\.deb$/\1/')
 for v in "$OLD" "$NEW"; do
-    cp "$deb" "$WORK/store/$v/secmet_${v}.ubuntu24.04_amd64.deb"
+    rm -rf "$WORK/pkg"
+    dpkg-deb -R "$deb" "$WORK/pkg"
+    sed -i "s/^Version: .*/Version: ${v}~${distro}/" "$WORK/pkg/DEBIAN/control"
+    dpkg-deb --root-owner-group -Zxz -b "$WORK/pkg" "$WORK/store/$v/secmet_${v}.${distro}_amd64.deb" >/dev/null
+    rm -rf "$WORK/pkg"
     if [[ $signed == 1 ]]; then
         "$RELEASE" sign "$WORK/store/$v" --key "$KEY" --version "$v" --date "$(date +%F)" \
             --sums-url "http://127.0.0.1/$v/SHA256SUMS" >/dev/null

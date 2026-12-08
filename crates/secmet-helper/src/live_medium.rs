@@ -396,8 +396,10 @@ fn export_beside(paths: &SysfsPaths, ours: &Path) -> bool {
 fn log(message: &str) {
     use std::io::Write;
     eprintln!("key-watch : {message}");
+    // Un seul write() : chaque écriture dans /dev/kmsg est un message du
+    // noyau ; writeln! en fait plusieurs (lignes vides au journal).
     if let Ok(mut kmsg) = fs::OpenOptions::new().write(true).open("/dev/kmsg") {
-        let _ = writeln!(kmsg, "<5>secmet-key-watch: {message}");
+        let _ = kmsg.write_all(format!("<5>secmet-key-watch: {message}\n").as_bytes());
     }
 }
 
