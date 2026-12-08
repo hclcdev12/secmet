@@ -20,6 +20,7 @@ SECMET_ROOT_UID=$(id -u)
 # enter <data> : écrit « x » dans logs/system/f à la manière des scripts,
 # affiche « écrit » ou « refusé ».
 enter() {
+    # shellcheck source=packaging/live/overlay/usr/local/lib/secmet/root-dir.sh
     ( . "$LIB"; secmet_enter_root_dir "$1" logs system && echo x > f && echo écrit ) 2>/dev/null || echo refusé
 }
 fresh() {
@@ -63,7 +64,9 @@ mkdir -m 755 "$T/data/logs/system"
 check "logs/system d'un autre propriétaire : refus" "refusé" "$(SECMET_ROOT_UID=4242 enter "$T/data")"
 
 fresh
+# shellcheck source=packaging/live/overlay/usr/local/lib/secmet/root-dir.sh
 check "composant « .. » : refus" "refusé" "$( ( . "$LIB"; secmet_enter_root_dir "$T/data" logs .. && echo écrit ) 2>/dev/null || echo refusé)"
+# shellcheck source=packaging/live/overlay/usr/local/lib/secmet/root-dir.sh
 check "composant avec / : refus" "refusé" "$( ( . "$LIB"; secmet_enter_root_dir "$T/data" logs/system && echo écrit ) 2>/dev/null || echo refusé)"
 
 fresh

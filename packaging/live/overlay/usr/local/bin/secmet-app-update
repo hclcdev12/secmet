@@ -115,7 +115,8 @@ for version in $(ls "$STORE" 2>/dev/null | sort -rV); do
     # Copie des fichiers ordinaires du dossier (paquet, SHA256SUMS et sa
     # signature) ; un lien symbolique n'est pas recopié.
     rm -rf "$STAGE"
-    mkdir -m 700 -p "$STAGE/app/$version" || continue
+    # Chaque niveau en 0700 (avec -p, -m ne vaut que pour le dernier).
+    mkdir -m 700 "$STAGE" "$STAGE/app" "$STAGE/app/$version" || continue
     # cp -P ne suit pas un lien remplacé entre le test et la copie ; un
     # fichier remplacé par un tube bloquerait cp : 120 s au plus. Dans la
     # copie (dossier de root, sans course), tout ce qui n'est pas un fichier
