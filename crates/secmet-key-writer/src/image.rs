@@ -50,6 +50,11 @@ pub struct Verified {
     pub key_id: String,
     /// Empreinte SHA-256 de l'image (hex).
     pub sha256: String,
+    /// `SHA256SUMS` et sa signature, tels que vérifiés : transmis au
+    /// processus d'écriture, qui les revérifie lui-même (audit de sécurité
+    /// du 2026-12-07, M1).
+    pub sums: String,
+    pub sig: String,
 }
 
 /// Vérifie `SHA256SUMS.sig` avec les clés de version, puis l'empreinte de
@@ -61,9 +66,41 @@ pub fn verify(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Verified, String> {
+    let (key_id, expected) = expected_sha256(image, sums_text, sig_text)?;
+    let actual = sha256_file(image, cancel, progress)?;
+    if actual != expected {
+        return Err(
+            "empreinte SHA-256 différente : fichier altéré ou téléchargement corrompu".to_string(),
+        );
+    }
+    Ok(Verified {
+        key_id,
+        sha256: actual,
+        sums: sums_text.to_string(),
+        sig: sig_text.to_string(),
+    })
+}
+
+/// Empreinte attendue de `image` : `SHA256SUMS.sig` vérifié avec les clés
+/// de version intégrées, puis la ligne du nom de l'image dans `SHA256SUMS`.
+/// Rend l'identifiant de la clé qui a signé et l'empreinte.
+pub fn expected_sha256(
+    image: &Path,
+    sums_text: &str,
+    sig_text: &str,
+) -> Result<(String, String), String> {
+    expected_sha256_with(image, sums_text, sig_text, &crate::release::trusted_keys())
+}
+
+fn expected_sha256_with(
+    image: &Path,
+    sums_text: &str,
+    sig_text: &str,
+    trusted: &[String],
+) -> Result<(String, String), String> {
     let sig: SumsSignature =
         serde_json::from_str(sig_text).map_err(|e| format!("SHA256SUMS.sig illisible : {e}"))?;
-    let v = release::verify_sums(&sig, sums_text, &crate::release::trusted_keys())
+    let v = release::verify_sums(&sig, sums_text, trusted)
         .map_err(|e| format!("signature de SHA256SUMS invalide : {e}"))?;
     if !v.trusted {
         return Err(format!(
@@ -81,16 +118,14 @@ pub fn verify(
         .find(|e| e.name == name)
         .map(|e| e.sha256.clone())
         .ok_or_else(|| format!("{name} n'est pas listé dans SHA256SUMS de cette version"))?;
-    let actual = sha256_file(image, cancel, progress)?;
-    if actual != expected {
-        return Err(
-            "empreinte SHA-256 différente : fichier altéré ou téléchargement corrompu".to_string(),
-        );
+    // Seule une image de clé est écrite : pas un autre fichier signé de la
+    // release (paquet, AppImage) passé sous son nom.
+    if version_from_name(name).is_none() {
+        return Err(format!(
+            "{name} : seule une image secmet-key_<version>_x86_64.img.xz peut être écrite"
+        ));
     }
-    Ok(Verified {
-        key_id: v.key_id,
-        sha256: actual,
-    })
+    Ok((v.key_id, expected))
 }
 
 /// Vérification complète d'une image : index xz, puis `SHA256SUMS` et
@@ -157,6 +192,7 @@ pub fn sha256_file(
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
     use super::*;
 
     #[test]
@@ -168,5 +204,38 @@ mod tests {
         assert_eq!(version_from_name("secmet-key_0.3.13_x86_64.img"), None);
         assert_eq!(version_from_name("secmet-live_0.3.13_x86_64.tar"), None);
         assert_eq!(version_from_name("secmet-key_abc_x86_64.img.xz"), None);
+    }
+
+    /// Ce que revérifie le processus d'écriture (audit de sécurité du
+    /// 2026-12-07, M1) : la signature de SHA256SUMS par une clé de
+    /// version, et un nom d'image de clé listé.
+    #[test]
+    fn the_worker_trusts_only_a_signed_key_image_line() {
+        use secmet_attest::sign::SigningIdentity;
+        let release_key = SigningIdentity::from_seed(&[7u8; 32]);
+        let other = SigningIdentity::from_seed(&[8u8; 32]);
+        let trusted = vec![release_key.public_key_hex()];
+        let sums = format!(
+            "{}  secmet-key_9.9.9_x86_64.img.xz\n{}  secmet_9.9.9.ubuntu24.04_amd64.deb\n",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        let sig = |id: &SigningIdentity, text: &str| {
+            serde_json::to_string(&release::sign_sums(id, text)).unwrap()
+        };
+        let image = Path::new("/x/secmet-key_9.9.9_x86_64.img.xz");
+        let (_, expected) =
+            expected_sha256_with(image, &sums, &sig(&release_key, &sums), &trusted).unwrap();
+        assert_eq!(expected, "a".repeat(64));
+        // Signé par une autre clé.
+        assert!(expected_sha256_with(image, &sums, &sig(&other, &sums), &trusted).is_err());
+        // SHA256SUMS retouché après signature.
+        let forged = sums.replace(&"a".repeat(64), &"c".repeat(64));
+        assert!(expected_sha256_with(image, &forged, &sig(&release_key, &sums), &trusted).is_err());
+        // Un autre fichier signé de la release, passé pour une image.
+        let deb = Path::new("/x/secmet_9.9.9.ubuntu24.04_amd64.deb");
+        let err =
+            expected_sha256_with(deb, &sums, &sig(&release_key, &sums), &trusted).unwrap_err();
+        assert!(err.contains("seule une image"), "{err}");
     }
 }

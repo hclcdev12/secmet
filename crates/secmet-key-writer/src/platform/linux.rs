@@ -5,7 +5,7 @@
 use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,8 +36,6 @@ struct Dev {
     tran: Option<String>,
     #[serde(default)]
     rm: bool,
-    #[serde(default)]
-    hotplug: bool,
     #[serde(rename = "type")]
     kind: Option<String>,
     #[serde(default)]
@@ -61,7 +59,7 @@ pub fn list_disks() -> Result<Vec<Disk>, String> {
             "--json",
             "--bytes",
             "-o",
-            "PATH,SIZE,MODEL,SERIAL,VENDOR,TRAN,RM,HOTPLUG,TYPE,MOUNTPOINTS",
+            "PATH,SIZE,MODEL,SERIAL,VENDOR,TRAN,RM,TYPE,MOUNTPOINTS",
         ])
         .output()
         .map_err(|e| format!("lsblk introuvable ({e}) : paquet util-linux requis"))?;
@@ -100,7 +98,10 @@ pub fn list_disks() -> Result<Vec<Disk>, String> {
             name,
             serial: clean(&d.serial),
             size: d.size.unwrap_or(0),
-            removable: d.rm || d.hotplug || d.tran.as_deref() == Some("usb"),
+            // Pas `hotplug` : des ports SATA internes le portent (AHCI),
+            // un disque interne secondaire serait proposé (audit de
+            // sécurité du 2026-12-07, M2) ; Windows l'ignore aussi.
+            removable: d.rm || d.tran.as_deref() == Some("usb"),
             transport: clean(&d.tran),
             mounted: mounts,
         });
@@ -226,23 +227,41 @@ pub fn is_privileged() -> bool {
 
 /// Commande qui lance ce programme en `--worker` avec les droits
 /// nécessaires. Depuis une AppImage, root ne peut pas lire le montage FUSE
-/// de l'utilisateur : l'exécutable est d'abord copié dans un dossier
-/// lisible ; la copie est supprimée par l'appelant après usage.
-pub fn elevated_worker(
-    device: &str,
-    image: &Path,
-    sha256: &str,
-) -> io::Result<(Command, Option<PathBuf>)> {
+/// de l'utilisateur : l'exécutable est d'abord copié dans un dossier neuf,
+/// privé (0700, créé pour l'occasion, jamais réutilisé) ; l'appelant
+/// supprime ce dossier après usage.
+///
+/// Limite connue (audit de sécurité du 2026-12-07, M1, option A retenue) :
+/// un programme malveillant du même compte peut encore remplacer cette
+/// copie avant que l'administrateur ne saisisse son mot de passe. Il ne
+/// peut plus, en revanche, faire écrire une image non signée : le
+/// processus root revérifie lui-même la signature de la release.
+pub fn elevated_worker(device: &str, image: &Path) -> io::Result<(Command, Option<PathBuf>)> {
     let exe = std::env::current_exe()?;
     let (program, temp) = if std::env::var_os("APPIMAGE").is_some() {
-        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .filter(|p| p.is_dir())
             .unwrap_or_else(std::env::temp_dir);
-        let copy = dir.join(format!("secmet-key-writer-{}", std::process::id()));
-        std::fs::copy(&exe, &copy)?;
-        std::fs::set_permissions(&copy, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
-        (copy.clone(), Some(copy))
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or_default();
+        let dir = base.join(format!(
+            "secmet-key-writer-{}-{nanos:08x}",
+            std::process::id()
+        ));
+        // `create` et non `create_dir_all` : un dossier déjà là (posé par
+        // un autre) fait échouer, au lieu d'être réutilisé.
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let copy = dir.join("secmet-key-writer");
+        if let Err(e) = std::fs::copy(&exe, &copy).and_then(|_| {
+            std::fs::set_permissions(&copy, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        }) {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+        (copy, Some(dir))
     } else {
         (exe, None)
     };
@@ -253,7 +272,7 @@ pub fn elevated_worker(
         c.arg(&program);
         c
     };
-    cmd.arg("--worker").arg(device).arg(image).arg(sha256);
+    cmd.arg("--worker").arg(device).arg(image);
     Ok((cmd, temp))
 }
 

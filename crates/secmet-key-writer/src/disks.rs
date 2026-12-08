@@ -18,7 +18,8 @@ pub struct Disk {
     pub serial: Option<String>,
     /// Taille en octets.
     pub size: u64,
-    /// Amovible ou branché à chaud (USB, lecteur de cartes).
+    /// Amovible (USB, lecteur de cartes ; pas le bit « branchable à chaud »
+    /// des ports SATA internes).
     pub removable: bool,
     /// Bus (`usb`, `sata`, `nvme`…).
     pub transport: Option<String>,
@@ -52,6 +53,15 @@ impl Disk {
             .to_uppercase();
         self.mounted.iter().any(|m| {
             m == "/"
+                // Support de la clé SecMet démarrée (live) et ses
+                // partitions : jamais une cible (audit de sécurité du
+                // 2026-12-07, L12).
+                || m.starts_with("/run/live/")
+                || m.starts_with("/lib/live/mount/")
+                || m.starts_with("/usr/lib/live/mount/")
+                || m == "/cdrom"
+                || m == "/media/secmet-data"
+                || m == "/media/secmet-export"
                 || m == "/home"
                 || m == "/usr"
                 || m == "/var"
@@ -113,6 +123,18 @@ mod tests {
         d.size = 64_000_000_000;
         d.mounted = vec!["/".into()];
         assert_eq!(d.refusal(1).as_deref(), Some("porte le système en cours"));
+        for live in [
+            "/run/live/medium",
+            "/media/secmet-data",
+            "/media/secmet-export",
+        ] {
+            d.mounted = vec![live.into()];
+            assert_eq!(
+                d.refusal(1).as_deref(),
+                Some("porte le système en cours"),
+                "{live}"
+            );
+        }
         d.mounted.clear();
         d.removable = false;
         assert_eq!(d.refusal(1).as_deref(), Some("disque interne"));

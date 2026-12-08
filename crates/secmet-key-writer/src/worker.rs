@@ -1,9 +1,18 @@
-//! Processus privilégié d'écriture (`--worker <disque> <image> <sha256>`).
+//! Processus privilégié d'écriture (`--worker <disque> <image>`).
+//!
+//! Il ne fait confiance à rien de ce que lui transmet l'interface, qui
+//! tourne sans privilège (audit de sécurité du 2026-12-07, M1) : la
+//! première ligne de son entrée standard ([`Job`]) porte `SHA256SUMS` et sa
+//! signature, qu'il revérifie avec les clés de version intégrées pour en
+//! tirer l'empreinte attendue de l'image, ainsi que la série et la taille
+//! de la clé choisie, qu'il confronte au disque ouvert (L11) ; il refuse
+//! aussi un disque interne ou qui porte le système (M2, L12).
 //!
 //! Il décompresse l'image en flux en calculant au passage l'empreinte du
-//! fichier lu, qui doit être celle vérifiée par l'interface (`<sha256>`) :
-//! un fichier remplacé entre la vérification et l'écriture est signalé,
-//! sans lecture supplémentaire. Il l'écrit sur le disque ouvert en
+//! fichier lu, qui doit être l'empreinte signée : un fichier remplacé
+//! entre la vérification et l'écriture est signalé, sans lecture
+//! supplémentaire, et la clé est alors rendue non démarrable (tables de
+//! partitions effacées, L10). Il l'écrit sur le disque ouvert en
 //! exclusif, synchronise, vide le cache des blocs puis relit tout le
 //! contenu écrit et compare les empreintes SHA-256. Chaque étape est
 //! annoncée par une ligne JSON ([`Event`]) sur la sortie standard ; la
@@ -113,6 +122,30 @@ fn info(message: impl Into<String>) {
     });
 }
 
+/// Ce que l'interface transmet au processus d'écriture, en première ligne
+/// JSON de son entrée standard. Rien n'y est cru sur parole : `sums` et
+/// `sig` sont revérifiés, `serial` et `size` confrontés au disque.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Job {
+    /// `SHA256SUMS` de la release.
+    pub sums: String,
+    /// `SHA256SUMS.sig`.
+    pub sig: String,
+    /// Série de la clé choisie (`None` si le système n'en donne pas).
+    pub serial: Option<String>,
+    /// Taille de la clé choisie, en octets.
+    pub size: u64,
+}
+
+/// Lit la première ligne de l'entrée standard : le [`Job`].
+fn read_job() -> Result<Job, String> {
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| format!("lecture de la demande d'écriture : {e}"))?;
+    serde_json::from_str(line.trim()).map_err(|e| format!("demande d'écriture illisible : {e}"))
+}
+
 /// Surveille l'entrée standard : fermée ou `cancel` → annulation.
 fn watch_stdin(cancel: Arc<AtomicBool>) {
     std::thread::spawn(move || {
@@ -150,10 +183,17 @@ fn finish_digest<R: Read>(mut reader: BufReader<Hashing<R>>) -> std::io::Result<
 }
 
 /// Point d'entrée de `--worker`.
-pub fn run(device: &str, image: &str, expected_sha256: &str) -> ExitCode {
+pub fn run(device: &str, image: &str) -> ExitCode {
+    let job = match read_job() {
+        Ok(j) => j,
+        Err(message) => {
+            emit(&Event::Error { message });
+            return ExitCode::FAILURE;
+        }
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     watch_stdin(cancel.clone());
-    match work(device, Path::new(image), expected_sha256, &cancel) {
+    match work(device, Path::new(image), &job, &cancel) {
         Ok((sha256, written)) => {
             emit(&Event::Done { sha256, written });
             ExitCode::SUCCESS
@@ -211,16 +251,63 @@ fn is_regular_file(device: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Le disque `device`, tel que le système le décrit maintenant, est-il
+/// celui choisi dans l'interface (série, taille) et peut-il recevoir
+/// l'image ?
+fn check_target(device: &str, job: &Job, needed: u64) -> Result<(), String> {
+    let disks = crate::disks::list()?;
+    let disk = disks
+        .iter()
+        .find(|d| d.path == device)
+        .ok_or_else(|| format!("{device} a disparu : la clé a été débranchée"))?;
+    if disk.serial != job.serial || disk.size != job.size {
+        return Err(format!(
+            "{device} n'est plus la clé choisie (série {}, {} au lieu de série {}, {}) : \
+             clé échangée ? Recommencer le choix de la clé",
+            disk.serial.as_deref().unwrap_or("?"),
+            crate::fmt_size_decimal(disk.size),
+            job.serial.as_deref().unwrap_or("?"),
+            crate::fmt_size_decimal(job.size)
+        ));
+    }
+    if let Some(why) = disk.refusal(needed) {
+        return Err(format!("{device} refusé : {why}"));
+    }
+    Ok(())
+}
+
+/// Rend la clé non démarrable : zéros sur le premier et le dernier Mio
+/// (MBR protecteur, GPT principale et de secours). Après une image
+/// remplacée en cours de route, une clé qui démarrerait porterait un
+/// contenu non vérifié (audit de sécurité du 2026-12-07, L10).
+fn wipe_tables(dev: &mut File, size: u64) -> std::io::Result<()> {
+    const SPAN: u64 = 1 << 20;
+    let mut aligned = AlignedBuf::new(SPAN as usize);
+    let buf = aligned.slice();
+    buf.fill(0);
+    let mut starts = vec![0];
+    if size >= 2 * SPAN {
+        starts.push((size - SPAN) / ALIGN as u64 * ALIGN as u64);
+    }
+    for start in starts {
+        let len = (size - start).min(SPAN) as usize / ALIGN * ALIGN;
+        dev.seek(SeekFrom::Start(start))?;
+        dev.write_all(&buf[..len])?;
+    }
+    dev.sync_all()
+}
+
 fn work(
     device: &str,
     image: &Path,
-    expected_sha256: &str,
+    job: &Job,
     cancel: &AtomicBool,
 ) -> Result<(String, u64), String> {
-    let expected_sha256 = expected_sha256.trim().to_ascii_lowercase();
-    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("empreinte de l'image vérifiée absente ou invalide".to_string());
-    }
+    // Empreinte attendue, tirée de SHA256SUMS signé, revérifié ici.
+    let (key_id, expected_sha256) = crate::image::expected_sha256(image, &job.sums, &job.sig)?;
+    info(format!(
+        "SHA256SUMS signé par la clé de version {key_id} : empreinte attendue {expected_sha256}"
+    ));
     let file_target = is_regular_file(device);
     if !file_target && !platform::is_privileged() {
         return Err("droits insuffisants pour écrire sur le disque".to_string());
@@ -237,6 +324,10 @@ fn work(
         crate::fmt_size(total),
         info_img.blocks
     ));
+    if !file_target {
+        // Avant de démonter quoi que ce soit : la clé choisie, admissible.
+        check_target(device, job, total)?;
+    }
     let unmounted = platform::unmount_partitions(device).map_err(|e| e.to_string())?;
     for m in &unmounted {
         info(format!("démonté : {m}"));
@@ -248,6 +339,17 @@ fn work(
     } else {
         platform::device_size(&dev).map_err(|e| format!("taille de {device} : {e}"))?
     };
+    if !file_target {
+        // Disque ouvert en exclusif : c'est toujours la clé choisie.
+        if size != job.size {
+            return Err(format!(
+                "{device} fait {} au lieu de {} : clé échangée ? Recommencer le choix de la clé",
+                crate::fmt_size_decimal(size),
+                crate::fmt_size_decimal(job.size)
+            ));
+        }
+        check_target(device, job, total)?;
+    }
     if size < round_up(total) {
         return Err(format!(
             "{device} fait {} : l'image en demande {}",
@@ -376,11 +478,14 @@ fn work(
     match source_digest {
         Some(d) if d == expected_sha256 => {}
         Some(_) => {
-            return Err(
+            let wiped = match wipe_tables(&mut dev, size) {
+                Ok(()) => "rendue non démarrable",
+                Err(_) => "à effacer avant tout usage (effacement des tables impossible)",
+            };
+            return Err(format!(
                 "l'image a été modifiée depuis sa vérification : la clé écrite n'est pas sûre, \
-                 recommencer avec une image vérifiée"
-                    .to_string(),
-            )
+                 {wiped} ; recommencer avec une image vérifiée"
+            ));
         }
         None => return Err("empreinte de l'image écrite non calculée".to_string()),
     }
@@ -476,6 +581,25 @@ fn work(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// Audit de sécurité du 2026-12-07, L10 : premier et dernier Mio à zéro.
+    #[test]
+    fn wiping_clears_both_partition_tables() {
+        let path = std::env::temp_dir().join(format!("secmet-wipe-{}", std::process::id()));
+        let size = 8u64 << 20;
+        std::fs::write(&path, vec![0xAAu8; size as usize]).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        wipe_tables(&mut f, size).unwrap();
+        let data = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(data[..1 << 20].iter().all(|&b| b == 0));
+        assert!(data[data.len() - (1 << 20)..].iter().all(|&b| b == 0));
+        assert!(data[(1 << 20)..(2 << 20)].iter().all(|&b| b == 0xAA));
+    }
 
     #[test]
     fn digest_covers_the_whole_file_even_when_partly_consumed() {

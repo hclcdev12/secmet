@@ -188,7 +188,7 @@ impl Drop for WriteJob {
         drop(self.stdin.take());
         let _ = self.child.wait();
         if let Some(t) = &self.temp {
-            let _ = std::fs::remove_file(t);
+            let _ = std::fs::remove_dir_all(t);
         }
     }
 }
@@ -339,15 +339,25 @@ impl App {
         let (Some(src), Some(disk)) = (self.source.clone(), self.selected_disk().cloned()) else {
             return;
         };
-        // Empreinte vérifiée de l'image : le processus d'écriture contrôle
-        // que le fichier qu'il lit est bien celui-là.
-        let Some(sha256) = self.verified.as_ref().map(|(v, _)| v.sha256.clone()) else {
+        // Demande au processus d'écriture : SHA256SUMS signé (il en tire
+        // lui-même l'empreinte attendue), série et taille de la clé
+        // choisie (il les confronte au disque).
+        let Some(job) = self.verified.as_ref().map(|(v, _)| crate::worker::Job {
+            sums: v.sums.clone(),
+            sig: v.sig.clone(),
+            serial: disk.serial.clone(),
+            size: disk.size,
+        }) else {
             self.error = Some("image non vérifiée".to_string());
+            return;
+        };
+        let Ok(job_line) = serde_json::to_string(&job) else {
+            self.error = Some("demande d'écriture impossible à former".to_string());
             return;
         };
         self.error = None;
         self.write_summary = None;
-        let (mut cmd, temp) = match platform::elevated_worker(&disk.path, &src.path, &sha256) {
+        let (mut cmd, temp) = match platform::elevated_worker(&disk.path, &src.path) {
             Ok(c) => c,
             Err(e) => {
                 self.error = Some(format!("lancement du processus d'écriture : {e}"));
@@ -362,7 +372,7 @@ impl App {
             Err(e) => {
                 self.error = Some(format!("lancement du processus d'écriture : {e}"));
                 if let Some(t) = temp {
-                    let _ = std::fs::remove_file(t);
+                    let _ = std::fs::remove_dir_all(t);
                 }
                 return;
             }
@@ -374,7 +384,15 @@ impl App {
             disk.name
         ));
         let state = Arc::new(Mutex::new(WriteState::default()));
-        let stdin = child.stdin.take();
+        let mut stdin = child.stdin.take();
+        // Première ligne : la demande. Le processus la lit après la
+        // saisie du mot de passe ; le tube garde la ligne jusque-là.
+        if let Some(input) = stdin.as_mut() {
+            use std::io::Write as _;
+            if let Err(e) = writeln!(input, "{job_line}").and_then(|_| input.flush()) {
+                self.log(format!("transmission de la demande d'écriture : {e}"));
+            }
+        }
         if let Some(out) = child.stdout.take() {
             let st = state.clone();
             std::thread::spawn(move || read_events(out, st));
