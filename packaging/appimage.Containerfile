@@ -21,6 +21,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # asiatique). Sans lui, GTK_IM_MODULE=ibus (Mint, Ubuntu) ne trouve aucun
 # module : « No IM module matching GTK_IM_MODULE=ibus found ».
 #
+# libxkbcommon-x11-0, libxcb-xkb1 : repli embarqué par l'AppImage de SecMet
+# Clé USB, que winit charge sous X11 et qu'une Debian XFCE minimale n'a pas.
+#
 # Miroir Ubuntu au choix (CI : celui d'Azure, voisin des runners GitHub ;
 # archive.ubuntu.com a mis 40 min à servir les paquets de la 0.5.0-rc3) et
 # nouvelles tentatives sur une connexion qui cale.
@@ -36,6 +39,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
         desktop-file-utils gtk-update-icon-cache squashfs-tools patchelf \
         librsvg2-common testdisk \
         ibus-gtk4 \
+        libxkbcommon-x11-0 libxcb-xkb1 \
         gcc-mingw-w64-x86-64 \
  && rm -rf /var/lib/apt/lists/* \
  # Backends d'impression GTK : inutiles à SecMet, et ils tirent libcolord /

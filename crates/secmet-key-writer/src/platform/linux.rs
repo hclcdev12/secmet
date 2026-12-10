@@ -28,6 +28,9 @@ struct Lsblk {
 
 #[derive(serde::Deserialize)]
 struct Dev {
+    name: Option<String>,
+    /// Disque ou partition parente (`sda` pour `sda1`).
+    pkname: Option<String>,
     path: Option<String>,
     size: Option<u64>,
     model: Option<String>,
@@ -44,11 +47,45 @@ struct Dev {
     children: Vec<Dev>,
 }
 
-fn collect_mounts(dev: &Dev, out: &mut Vec<String>) {
-    out.extend(dev.mountpoints.iter().flatten().cloned());
-    for c in &dev.children {
-        collect_mounts(c, out);
+/// Tous les périphériques, que `lsblk` rende un arbre (`children`) ou une
+/// liste à plat : sans la colonne NAME, `lsblk --json` met les partitions
+/// au même niveau que leur disque, et leurs points de montage n'étaient
+/// jamais vus (clé SecMet démarrée proposée comme cible, campagne de la
+/// 0.6.8-rc1).
+fn flatten(devs: Vec<Dev>, out: &mut Vec<Dev>) {
+    for mut d in devs {
+        let children = std::mem::take(&mut d.children);
+        out.push(d);
+        flatten(children, out);
     }
+}
+
+/// Points de montage de `disk` et de tout ce qui en descend (partitions,
+/// volumes chiffrés, LVM…), retrouvés par la chaîne des parents.
+fn mounts_under(disk: &str, all: &[Dev]) -> Vec<String> {
+    let parent = |n: &str| {
+        all.iter()
+            .find(|d| d.name.as_deref() == Some(n))
+            .and_then(|d| d.pkname.clone())
+    };
+    let mut out = Vec::new();
+    for d in all {
+        let Some(mut cur) = d.name.clone() else {
+            continue;
+        };
+        // Garde contre une boucle : la profondeur réelle est de 3 ou 4.
+        for _ in 0..16 {
+            if cur == disk {
+                out.extend(d.mountpoints.iter().flatten().cloned());
+                break;
+            }
+            match parent(&cur) {
+                Some(p) => cur = p,
+                None => break,
+            }
+        }
+    }
+    out
 }
 
 /// `/dev/mmcblkN` portant une carte SD (et non une eMMC soudée).
@@ -98,7 +135,7 @@ pub fn list_disks() -> Result<Vec<Disk>, String> {
             "--json",
             "--bytes",
             "-o",
-            "PATH,SIZE,MODEL,SERIAL,VENDOR,TRAN,RM,TYPE,MOUNTPOINTS",
+            "NAME,PKNAME,PATH,SIZE,MODEL,SERIAL,VENDOR,TRAN,RM,TYPE,MOUNTPOINTS",
         ])
         .output()
         .map_err(|e| format!("lsblk introuvable ({e}) : paquet util-linux requis"))?;
@@ -110,14 +147,22 @@ pub fn list_disks() -> Result<Vec<Disk>, String> {
     }
     let parsed: Lsblk = serde_json::from_slice(&out.stdout)
         .map_err(|e| format!("sortie de lsblk illisible : {e}"))?;
+    Ok(disks_from(parsed.blockdevices))
+}
+
+fn disks_from(devs: Vec<Dev>) -> Vec<Disk> {
+    let mut all = Vec::new();
+    flatten(devs, &mut all);
     let mut disks = Vec::new();
-    for d in parsed.blockdevices {
+    for d in &all {
         if d.kind.as_deref() != Some("disk") {
             continue;
         }
         let Some(path) = d.path.clone() else { continue };
-        let mut mounts = Vec::new();
-        collect_mounts(&d, &mut mounts);
+        let mounts = match d.name.as_deref() {
+            Some(n) => mounts_under(n, &all),
+            None => d.mountpoints.iter().flatten().cloned().collect(),
+        };
         let clean = |s: &Option<String>| {
             s.as_deref()
                 .map(str::trim)
@@ -148,7 +193,7 @@ pub fn list_disks() -> Result<Vec<Disk>, String> {
             mounted: mounts,
         });
     }
-    Ok(disks)
+    disks
 }
 
 /// Démonte toutes les partitions du disque (lecture de `/proc/mounts`).
@@ -171,6 +216,18 @@ pub fn unmount_partitions(device: &str) -> io::Result<Vec<String>> {
         })
         .collect();
     targets.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
+    // Refus avant tout démontage : sinon la partition de données et
+    // l'export de la clé démarrée étaient démontés avant l'échec sur
+    // /run/live/medium (campagne de la 0.6.8-rc1).
+    if let Some((src, dst)) = targets
+        .iter()
+        .find(|(_, d)| crate::disks::is_system_mount(&unescape_mount(d)))
+    {
+        return Err(io::Error::other(format!(
+            "{src} porte le système en cours ({}) : refusé",
+            unescape_mount(dst)
+        )));
+    }
     for (src, dst) in targets {
         let path = unescape_mount(&dst);
         let c = CString::new(path.clone())
@@ -326,5 +383,50 @@ pub fn elevation_hint(code: Option<i32>) -> String {
         Some(127) => "pkexec n'a pas pu lancer le programme (PolicyKit absent ?)".to_string(),
         Some(c) => format!("le processus d'écriture s'est arrêté (code {c})"),
         None => "le processus d'écriture a été tué".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json: &str) -> Vec<Disk> {
+        let l: Lsblk = serde_json::from_str(json).unwrap();
+        disks_from(l.blockdevices)
+    }
+
+    // Sortie réelle de `lsblk --json` sans colonne NAME : liste à plat.
+    const FLAT: &str = r#"{"blockdevices":[
+      {"name":"sdb","pkname":null,"path":"/dev/sdb","size":15376318464,"model":"STORE N GO","serial":"071391EAA77AF028","vendor":"Verbatim","tran":"usb","rm":true,"type":"disk","mountpoints":[null]},
+      {"name":"sdb1","pkname":"sdb","path":"/dev/sdb1","size":7000000000,"model":null,"serial":null,"vendor":null,"tran":null,"rm":true,"type":"part","mountpoints":["/run/live/medium"]},
+      {"name":"sdb3","pkname":"sdb","path":"/dev/sdb3","size":1000000000,"model":null,"serial":null,"vendor":null,"tran":null,"rm":true,"type":"part","mountpoints":["/media/secmet-data"]},
+      {"name":"sdc","pkname":null,"path":"/dev/sdc","size":16000000000,"model":"Cle","serial":"X","vendor":null,"tran":"usb","rm":true,"type":"disk","mountpoints":[null]}
+    ]}"#;
+
+    // Même chose en arbre (colonne NAME présente), avec un volume chiffré.
+    const TREE: &str = r#"{"blockdevices":[
+      {"name":"sdb","pkname":null,"path":"/dev/sdb","size":15376318464,"model":"STORE N GO","serial":"S","vendor":"Verbatim","tran":"usb","rm":true,"type":"disk","mountpoints":[null],
+       "children":[{"name":"sdb1","pkname":"sdb","path":"/dev/sdb1","size":1,"rm":true,"type":"part","mountpoints":[null],
+         "children":[{"name":"luks","pkname":"sdb1","path":"/dev/mapper/luks","size":1,"rm":false,"type":"crypt","mountpoints":["/"]}]}]},
+      {"name":"sdc","pkname":null,"path":"/dev/sdc","size":16000000000,"model":"Cle","serial":"X","vendor":null,"tran":"usb","rm":true,"type":"disk","mountpoints":[null]}
+    ]}"#;
+
+    #[test]
+    fn flat_output_keeps_partition_mounts() {
+        let d = parse(FLAT);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].mounted, ["/run/live/medium", "/media/secmet-data"]);
+        assert!(d[0].refusal(0).is_some());
+        assert!(d[1].mounted.is_empty());
+        assert!(d[1].refusal(0).is_none());
+    }
+
+    #[test]
+    fn tree_output_keeps_nested_mounts() {
+        let d = parse(TREE);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].mounted, ["/"]);
+        assert!(d[0].refusal(0).is_some());
+        assert!(d[1].refusal(0).is_none());
     }
 }

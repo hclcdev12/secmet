@@ -465,15 +465,16 @@ fn run(program: &str, args: &[&str]) -> bool {
 /// pu créer les liens `by-label`, ses programmes étant sur la clé perdue).
 /// Vrai si les données sont remontées ; faux pour une nouvelle tentative.
 fn remount_data(paths: &SysfsPaths, data: &Path, last_attempt: bool) -> bool {
+    // Pas de `trigger --settle` : il attend un événement de chaque
+    // périphérique déclenché, et les chemins NVMe multichemin cachés
+    // (`nvme0c0n1`) n'en émettent jamais ; le veilleur restait bloqué pour
+    // toujours, données jamais remontées (campagne de la 0.6.8-rc1).
+    // `settle` borné attend la file d'udev, au plus 10 s.
     let _ = run(
         "/usr/bin/udevadm",
-        &[
-            "trigger",
-            "--settle",
-            "--action=add",
-            "--subsystem-match=block",
-        ],
+        &["trigger", "--action=add", "--subsystem-match=block"],
     );
+    let _ = run("/usr/bin/udevadm", &["settle", "--timeout=10"]);
     if !label_is(paths, data) {
         if last_attempt {
             log(&format!(

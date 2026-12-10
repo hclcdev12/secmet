@@ -14,7 +14,7 @@ use secmet_helper::ipc::Event;
 
 use crate::certificate;
 use crate::disk::Disk;
-use crate::helper_client::{self, CallError, JobReport, Outcome, Progress};
+use crate::helper_client::{self, CallError, JobReport, Outcome, Progress, ScanResult};
 use crate::i18n::{tr, trf};
 use crate::logger;
 
@@ -100,6 +100,37 @@ fn map_event(event: Event) -> Option<EraseEvent> {
 /// Motif d'échec : le disque relu au lancement n'est pas celui de la liste.
 const DISK_CHANGED: &str = "disk_changed";
 
+/// Message du refus d'un disque échangé : cite ce qui diffère réellement
+/// (le numéro de série n'était cité qu'une fois inconnu des deux côtés,
+/// alors que la taille changeait : campagne de la 0.6.8-rc1).
+fn disk_changed_message(disk: &str, expected: &Disk, scan: &ScanResult) -> String {
+    let shown = expected.serial.trim();
+    let found = scan.identity.serial.trim();
+    let size_differs = expected.size_bytes > 0
+        && scan.disk.size_bytes > 0
+        && expected.size_bytes != scan.disk.size_bytes;
+    if !shown.is_empty() && !found.is_empty() && shown != found {
+        trf(
+            "Le disque {disk} a changé depuis l'affichage de la liste (numéro de série affiché : {shown}, trouvé : {found}). Rien n'a été effacé. Rafraîchissez la liste, vérifiez le disque puis relancez.",
+            &[("disk", disk), ("shown", shown), ("found", found)],
+        )
+    } else if size_differs {
+        trf(
+            "Le disque {disk} a changé depuis l'affichage de la liste (taille affichée : {shown}, trouvée : {found}). Rien n'a été effacé. Rafraîchissez la liste, vérifiez le disque puis relancez.",
+            &[
+                ("disk", disk),
+                ("shown", &expected.size),
+                ("found", &scan.disk.size_label),
+            ],
+        )
+    } else {
+        trf(
+            "Le disque {disk} a changé depuis l'affichage de la liste (modèle, numéro de série ou firmware différent). Rien n'a été effacé. Rafraîchissez la liste, vérifiez le disque puis relancez.",
+            &[("disk", disk)],
+        )
+    }
+}
+
 fn run_job(expected: Disk, passes: u8, tx: EventSender) {
     let disk_name = expected.name.clone();
     let send = |event: EraseEvent| {
@@ -127,23 +158,10 @@ fn run_job(expected: Disk, passes: u8, tx: EventSender) {
     // Disque échangé sous le même nom depuis l'affichage de la liste : rien
     // n'est lancé, sinon le certificat porterait l'identité de l'ancien.
     if !expected.same_disk_as(&scan) {
-        let shown = if expected.serial.trim().is_empty() {
-            tr("inconnu")
-        } else {
-            expected.serial.clone()
-        };
-        let found = if scan.identity.serial.trim().is_empty() {
-            tr("inconnu")
-        } else {
-            scan.identity.serial.clone()
-        };
         send(EraseEvent::Failed(
             CallError {
                 kind: DISK_CHANGED.into(),
-                message: trf(
-                    "Le disque {disk} a changé depuis l'affichage de la liste (numéro de série affiché : {shown}, trouvé : {found}). Rien n'a été effacé. Rafraîchissez la liste, vérifiez le disque puis relancez.",
-                    &[("disk", &disk_name), ("shown", &shown), ("found", &found)],
-                ),
+                message: disk_changed_message(&disk_name, &expected, &scan),
             },
             Vec::new(),
         ));

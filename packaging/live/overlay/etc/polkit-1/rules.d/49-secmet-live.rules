@@ -19,6 +19,15 @@
 // soumis au mot de passe : nom d'hôte, DNS global, partage Wi-Fi, points de
 // reprise de NetworkManager ; « linger », rattachement de périphériques,
 // extinction malgré un inhibiteur (-ignore-inhibit) côté logind.
+//
+// Refus par défaut (campagne de la 0.6.8-rc1) : ajouter des « oui » ne
+// suffisait pas, les politiques Debian donnent déjà sans mot de passe à la
+// session active le formatage et le partitionnement d'un support amovible
+// (udisks2 modify-device, donc la clé SecMet elle-même), les images loop,
+// le changement de phrase de passe LUKS, le partage Wi-Fi, le « linger » et
+// le redémarrage vers le firmware ou un autre menu de démarrage. Pour
+// l'opérateur, toute action udisks2, NetworkManager ou logind absente des
+// listes ci-dessous demande désormais le mot de passe de la clé.
 var NETWORK = [
     "org.freedesktop.NetworkManager.network-control",
     "org.freedesktop.NetworkManager.enable-disable-network",
@@ -46,7 +55,26 @@ var POWER = [
     "org.freedesktop.login1.inhibit-handle-power-key",
     "org.freedesktop.login1.inhibit-handle-suspend-key",
     "org.freedesktop.login1.inhibit-handle-hibernate-key",
-    "org.freedesktop.login1.inhibit-handle-lid-switch"
+    "org.freedesktop.login1.inhibit-handle-lid-switch",
+    "org.freedesktop.login1.inhibit-handle-reboot-key"
+];
+
+// Lectures et gestes sans effet sur les données : politique d'origine
+// (sans mot de passe pour la session active).
+var HARMLESS = [
+    "org.freedesktop.udisks2.rescan",
+    "org.freedesktop.udisks2.ata-smart-update",
+    "org.freedesktop.udisks2.nvme-smart-update",
+    "org.freedesktop.udisks2.ata-check-power",
+    "org.freedesktop.udisks2.cancel-job",
+    "org.freedesktop.NetworkManager.enable-disable-wimax",
+    "org.freedesktop.NetworkManager.enable-disable-statistics",
+    "org.freedesktop.login1.chvt"
+];
+var GUARDED = [
+    "org.freedesktop.udisks2.",
+    "org.freedesktop.NetworkManager.",
+    "org.freedesktop.login1."
 ];
 
 var UDISKS_REMOVABLE = [
@@ -64,6 +92,14 @@ polkit.addRule(function(action, subject) {
         NETWORK.indexOf(action.id) >= 0 ||
         POWER.indexOf(action.id) >= 0) {
         return polkit.Result.YES;
+    }
+    if (HARMLESS.indexOf(action.id) >= 0) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    for (var i = 0; i < GUARDED.length; i++) {
+        if (action.id.indexOf(GUARDED[i]) == 0) {
+            return polkit.Result.AUTH_ADMIN;
+        }
     }
     return polkit.Result.NOT_HANDLED;
 });

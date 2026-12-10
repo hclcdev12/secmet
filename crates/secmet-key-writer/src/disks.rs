@@ -48,28 +48,7 @@ impl Disk {
     }
 
     fn has_system_mount(&self) -> bool {
-        let system_drive = std::env::var("SystemDrive")
-            .unwrap_or_else(|_| "C:".to_string())
-            .to_uppercase();
-        self.mounted.iter().any(|m| {
-            m == "/"
-                // Support de la clé SecMet démarrée (live) et ses
-                // partitions : jamais une cible (audit de sécurité du
-                // 2026-12-07, L12).
-                || m.starts_with("/run/live/")
-                || m.starts_with("/lib/live/mount/")
-                || m.starts_with("/usr/lib/live/mount/")
-                || m == "/cdrom"
-                || m == "/media/secmet-data"
-                || m == "/media/secmet-export"
-                || m == "/home"
-                || m == "/usr"
-                || m == "/var"
-                || m.starts_with("/boot")
-                || m == "[SWAP]"
-                || m.starts_with("C:")
-                || m.to_uppercase().starts_with(&system_drive)
-        })
+        self.mounted.iter().any(|m| is_system_mount(m))
     }
 
     /// Ligne de description pour `--list-disks` et le journal.
@@ -88,6 +67,30 @@ impl Disk {
             }
         )
     }
+}
+
+/// Point de montage du système en cours ou de la clé SecMet démarrée : un
+/// disque qui en porte un n'est jamais une cible.
+pub fn is_system_mount(m: &str) -> bool {
+    let system_drive = std::env::var("SystemDrive")
+        .unwrap_or_else(|_| "C:".to_string())
+        .to_uppercase();
+    m == "/"
+        // Support de la clé SecMet démarrée (live) et ses partitions :
+        // jamais une cible (audit de sécurité du 2026-12-07, L12).
+        || m.starts_with("/run/live/")
+        || m.starts_with("/lib/live/mount/")
+        || m.starts_with("/usr/lib/live/mount/")
+        || m == "/cdrom"
+        || m == "/media/secmet-data"
+        || m == "/media/secmet-export"
+        || m == "/home"
+        || m == "/usr"
+        || m == "/var"
+        || m.starts_with("/boot")
+        || m == "[SWAP]"
+        || m.starts_with("C:")
+        || m.to_uppercase().starts_with(&system_drive)
 }
 
 /// Tous les disques entiers, triés par chemin ; le filtrage est laissé à

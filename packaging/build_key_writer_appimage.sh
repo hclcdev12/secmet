@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Construit l'AppImage de « SecMet Clé USB » (crates/secmet-key-writer) :
-# un seul binaire Rust (egui), sans bibliothèque embarquée. Comme l'AppImage
+# un seul binaire Rust (egui), avec pour seul repli libxkbcommon-x11 (X11). Comme l'AppImage
 # de SecMet, l'assemblage se fait dans le conteneur Ubuntu 24.04 pour que
 # la glibc exigée reste celle de Mint 22 / Ubuntu 24.04 (2.39).
 # SECMET_APPIMAGE_NATIVE=1 force un assemblage sur la machine courante.
@@ -74,12 +74,36 @@ install -m 0644 "$ROOT_DIR/LICENSE" "$STAGE_DIR/usr/share/doc/secmet-key-writer/
 cat "$PKG_DIR/licenses/key-writer-linux.txt" "$PKG_DIR/licenses/appimage-runtime.txt" \
     > "$STAGE_DIR/usr/share/doc/secmet-key-writer/THIRD_PARTY_LICENSES.txt"
 chmod 0644 "$STAGE_DIR/usr/share/doc/secmet-key-writer/THIRD_PARTY_LICENSES.txt"
-# AppRun : l'exécutable lui-même (aucune variable d'environnement à poser).
-# linuxdeploy n'embarque aucune bibliothèque : le binaire ne lie que la
-# glibc et charge Wayland/X11/EGL de l'hôte à l'exécution.
+# Repli X11 : winit charge libxkbcommon-x11 de l'hôte, absente d'une Debian
+# XFCE minimale (« Library libxkbcommon-x11.so could not be loaded »,
+# campagne de la 0.6.8-rc1). Le trio libxkbcommon, libxkbcommon-x11,
+# libxcb-xkb est embarqué à part, et AppRun ne s'en sert que si l'hôte n'a
+# pas libxkbcommon-x11 : les bibliothèques de l'hôte restent prioritaires.
+# Hors de usr/lib : linuxdeploy y aurait recopié leurs dépendances et pointé
+# le binaire dessus (RUNPATH), remplaçant toujours celles de l'hôte.
+FALLBACK="$STAGE_DIR/usr/share/secmet-key-writer/x11-fallback"
+mkdir -p "$FALLBACK"
+for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+    src="$(/sbin/ldconfig -p | awk -v l="$lib" '$1 == l && /x86-64/ { print $NF; exit }')"
+    [[ -n "$src" ]] || { echo "ERREUR: $lib introuvable (paquets libxkbcommon-x11-0, libxcb-xkb1)" >&2; exit 1; }
+    install -m 0644 "$(readlink -f "$src")" "$FALLBACK/$lib"
+done
+for pkg in libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1; do
+    if [[ -r "/usr/share/doc/$pkg/copyright" ]]; then
+        printf '\n==== %s (repli X11 embarqué) ====\n\n' "$pkg"
+        cat "/usr/share/doc/$pkg/copyright"
+    fi
+done >> "$STAGE_DIR/usr/share/doc/secmet-key-writer/THIRD_PARTY_LICENSES.txt"
+# AppRun : l'exécutable lui-même. linuxdeploy n'embarque aucune
+# bibliothèque : le binaire ne lie que la glibc et charge Wayland/X11/EGL de
+# l'hôte à l'exécution, sauf le repli X11 ci-dessus.
 cat > "$STAGE_DIR/AppRun" <<'APPRUN'
 #! /bin/bash
 APPDIR="${APPDIR:-"$(dirname "$(readlink -f "$0")")"}"
+ldconfig_bin="$(command -v ldconfig || echo /sbin/ldconfig)"
+if ! "$ldconfig_bin" -p 2>/dev/null | grep -q 'libxkbcommon-x11\.so\.0 .*x86-64'; then
+    export LD_LIBRARY_PATH="$APPDIR/usr/share/secmet-key-writer/x11-fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 exec "$APPDIR/usr/bin/secmet-key-writer" "$@"
 APPRUN
 chmod 0755 "$STAGE_DIR/AppRun"

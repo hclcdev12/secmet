@@ -362,6 +362,13 @@ jobs:
           echo "glibc max requise : $max"
           test "$(printf '%s\n%s\n' "$max" GLIBC_2.39 | sort -V | tail -1)" = GLIBC_2.39
           squashfs-root/usr/bin/secmet-key-writer --version
+          # Repli X11 embarqué (Debian XFCE minimale sans libxkbcommon-x11).
+          for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+            test -s "squashfs-root/usr/share/secmet-key-writer/x11-fallback/$lib"
+          done
+          grep -q x11-fallback squashfs-root/AppRun
+          # Rien dans usr/lib : les bibliothèques de l'hôte restent prioritaires.
+          test -z "$(find squashfs-root/usr/lib -name '*.so*' 2>/dev/null)"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
