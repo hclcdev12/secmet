@@ -31,8 +31,17 @@ pub fn compute_health(report: &DiskSmartReport, opts: &HealthOptions) -> HealthS
 
 pub fn compute_health_flags(report: &DiskSmartReport, opts: &HealthOptions) -> HealthFlags {
     let model_ok = !report.identity.model_name.is_empty();
-    let status_known = report.smart_passed.is_some();
-    let health_passed = report.smart_passed.unwrap_or(false);
+    // Verdict du firmware (SMART RETURN STATUS) absent : beaucoup de ponts
+    // USB-SATA transmettent la table des attributs mais pas les registres
+    // de réponse. Le verdict est alors celui que le firmware applique lui-
+    // même : défaillant dès qu'un attribut atteint son seuil (comme
+    // CrystalDiskInfo). Seulement si des seuils ont été lus.
+    let derived = match report.identity.protocol {
+        DiskProtocol::Ata => verdict_from_thresholds(&report.attributes),
+        _ => None,
+    };
+    let status_known = report.smart_passed.is_some() || derived.is_some();
+    let health_passed = report.smart_passed.or(derived).unwrap_or(false);
 
     let (caution, bad) = match report.identity.protocol {
         DiskProtocol::Ata => ata_flags(&report.attributes, opts),
@@ -48,6 +57,16 @@ pub fn compute_health_flags(report: &DiskSmartReport, opts: &HealthOptions) -> H
         model_known: model_ok,
         smart_status_known: status_known,
     }
+}
+
+/// Verdict SMART déduit des attributs et de leurs seuils : `None` si aucun
+/// seuil n'a été lu (table de seuils refusée, tous à zéro).
+fn verdict_from_thresholds(attrs: &[SmartAttributeRow]) -> Option<bool> {
+    let with_threshold: Vec<_> = attrs.iter().filter(|a| a.threshold != 0).collect();
+    if with_threshold.is_empty() {
+        return None;
+    }
+    Some(with_threshold.iter().all(|a| a.value > a.threshold))
 }
 
 fn compute_health_from_flags(
@@ -435,6 +454,28 @@ mod tests {
             remaining_life_percent(DiskProtocol::Ata, &attrs, None, true),
             None
         );
+    }
+
+    #[test]
+    fn usb_bridge_without_status_uses_thresholds() {
+        let mut report = DiskSmartReport {
+            identity: DiskIdentity {
+                model_name: "TEST".into(),
+                protocol: DiskProtocol::Ata,
+                ..Default::default()
+            },
+            smart_passed: None,
+            attributes: vec![attr(5, "Reallocated_Sector_Ct", 100, 10, 0)],
+            ..Default::default()
+        };
+        let opts = HealthOptions::default();
+        assert_eq!(compute_health(&report, &opts), HealthStatus::Excellent);
+        // Attribut au seuil : défaillant, comme le firmware.
+        report.attributes = vec![attr(5, "Reallocated_Sector_Ct", 10, 10, 0)];
+        assert_eq!(compute_health(&report, &opts), HealthStatus::Bad);
+        // Aucun seuil lu : rien à déduire.
+        report.attributes = vec![attr(5, "Reallocated_Sector_Ct", 100, 0, 0)];
+        assert_eq!(compute_health(&report, &opts), HealthStatus::Unknown);
     }
 
     #[test]
