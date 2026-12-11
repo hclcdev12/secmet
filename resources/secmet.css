@@ -9,6 +9,11 @@
  * - pending / spinner : bleu clair (#93c5fd) en sombre, bleu clair (#60a5fa) en clair
  */
 
+/* Accent SecMet (cadre des disques sélectionnés, progression, badge
+ * « en cours ») : le bleu du banc (Mint-Y-Dark-Aqua), et non celui du
+ * thème GTK installé, plus foncé sur la clé. Même rendu partout. */
+@define-color secmet_accent #1f9ede;
+
 /* ── Police interface (alignée logo SecMet) ─────────────────── */
 window,
 dialog,
@@ -19,7 +24,10 @@ entry,
 checkbutton,
 headerbar,
 progressbar {
-    font-family: Verdana, sans-serif;
+    /* Verdana n'était installée nulle part : chaque système prenait sa
+     * police de secours (Noto Sans au banc, DejaVu Sans, plus large, sur
+     * la clé). Noto Sans est embarquée sur la clé. */
+    font-family: "Noto Sans", Ubuntu, Cantarell, sans-serif;
     font-weight: bold;
 }
 
@@ -31,7 +39,7 @@ progressbar {
     margin-bottom: 4px;
 }
 .disk-card.card-selected {
-    border-color: @theme_selected_bg_color;
+    border-color: @secmet_accent;
 }
 
 /* ── Bannière avertissement ──────────────────────────────────── */
@@ -244,15 +252,15 @@ button.status-badge.status-idle:active {
 button.status-badge.status-pending,
 button.status-badge.status-pending:hover,
 button.status-badge.status-pending:active {
-    background: alpha(@theme_selected_bg_color, 0.55);
+    background: alpha(@secmet_accent, 0.55);
     color: #ffffff;
-    border: 1px solid alpha(@theme_selected_bg_color, 0.8);
+    border: 1px solid alpha(@secmet_accent, 0.8);
     box-shadow: none;
 }
 button.status-badge.status-running,
 button.status-badge.status-running:hover,
 button.status-badge.status-running:active {
-    background: @theme_selected_bg_color;
+    background: @secmet_accent;
     color: #ffffff;
     border: none;
     box-shadow: none;
@@ -288,7 +296,7 @@ progressbar > trough {
 }
 progressbar > trough > progress {
     min-height: 8px;
-    background-color: @theme_selected_bg_color;
+    background-color: @secmet_accent;
 }
 
 /* ── Labels typo ────────────────────────────────────────────── */
@@ -415,6 +423,7 @@ checkbutton.disk-checkbox label {
     color: @theme_fg_color;
 }
 checkbutton.disk-checkbox check {
+    background-image: none;
     min-width: 20px;
     min-height: 20px;
     border: 2px solid alpha(@theme_fg_color, 0.45);
@@ -424,6 +433,9 @@ checkbutton.disk-checkbox check {
     color: transparent;
 }
 checkbutton.disk-checkbox check:checked {
+    /* Le thème GTK par défaut pose un dégradé (image de fond) bleu qui
+     * masquait ce fond blanc sur la clé. */
+    background-image: none;
     background-color: #ffffff;
     border-color: alpha(@theme_fg_color, 0.55);
     color: #000000;
@@ -584,7 +596,7 @@ checkbutton.disk-checkbox check:disabled {
     background: alpha(@theme_fg_color, 0.06);
     border-radius: 8px;
     border: 1px solid alpha(@theme_fg_color, 0.18);
-    color: @theme_selected_bg_color;
+    color: @secmet_accent;
     font-size: 16px;
     font-weight: bold;
 }
@@ -734,7 +746,7 @@ checkbutton.disk-checkbox check:disabled {
 /* Survol d'une ligne : classe togglée par contrôleur motion sur toutes les
    cellules de la ligne (une seule grille ⇒ pas de :hover par ligne). */
 .secmet-smart-row-hover {
-    background: alpha(@theme_selected_bg_color, 0.18);
+    background: alpha(@secmet_accent, 0.18);
 }
 
 .secmet-smart-table-cell {

@@ -40,9 +40,26 @@ pub(super) fn apply_color_scheme_class(widget: &impl WidgetExt) {
 }
 
 pub(super) fn setup_css() {
+    // Thème d'icônes imposé par le lanceur (clé : Adwaita, monochrome comme
+    // au banc, quand le bureau garde le sien : elementary dessinait
+    // « À propos » en étoile et Stop en orange).
+    if let Ok(icons) = std::env::var("SECMET_ICON_THEME") {
+        if let (false, Some(settings)) = (icons.trim().is_empty(), gtk4::Settings::default()) {
+            settings.set_gtk_icon_theme_name(Some(icons.trim()));
+        }
+    }
     const APP_CSS: &str = include_str!("../../resources/secmet.css");
+    // Palette sombre propre à SecMet (celle du banc), indépendante du thème
+    // GTK installé. Placée avant les styles de l'application : à
+    // spécificité égale, les styles de l'application l'emportent.
+    const DARK_CSS: &str = include_str!("../../resources/secmet-dark.css");
+    let css = if ui_prefers_dark_theme() {
+        format!("{DARK_CSS}\n{APP_CSS}")
+    } else {
+        APP_CSS.to_string()
+    };
     let provider = CssProvider::new();
-    provider.load_from_data(APP_CSS);
+    provider.load_from_data(&css);
 
     if let Some(display) = gtk4::gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(

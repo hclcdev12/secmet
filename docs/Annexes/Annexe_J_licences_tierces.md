@@ -281,7 +281,7 @@ Depuis la 0.5.0, l'image de la clé et le livrable `.tar` (qui contient le noyau
 | XFCE, LightDM, coreutils, bash, systemd, NetworkManager, udisks2, Zathura, `mate-polkit`… | GPL-2+, GPL-3+, LGPL | paquets Debian non modifiés |
 | Ghostscript et polices URW, s'ils sont tirés par d'autres paquets | **AGPL-3.0+** (polices URW : AGPL avec exception pour les polices) | non modifiés, sans usage réseau ; présence exacte : manifeste (§7.2) |
 | Microcodes `intel-microcode`, `amd64-microcode`, micrologiciels `firmware-*` (section `non-free-firmware`) | **non libres**, redistribution autorisée en binaire non modifié | liste retenue et raisons des exclusions dans `build_rootfs.sh` : `firmware-ivtv` et `firmware-ipw2x00` exclus (licence à accepter), la construction échoue si un paquet demande d'accepter une licence. Avis à reproduire ; pas d'usage promotionnel du nom des fabricants ; ingénierie inverse interdite. La clé n'est donc pas « 100 % libre ». Licences relues une fois (aucune clause d'usage non commercial) : à relire à chaque changement de la liste |
-| Polices du système (`fonts-cantarell`, `fonts-dejavu`, `fonts-noto-color-emoji`) | OFL-1.1, Bitstream Vera / domaine public, OFL-1.1 | `fonts-ubuntu` (UFL, section `non-free` chez Debian) n'est plus installée |
+| Polices du système (`fonts-cantarell`, `fonts-dejavu`, `fonts-noto-core`, `fonts-noto-color-emoji`) | OFL-1.1, Bitstream Vera / domaine public, OFL-1.1, OFL-1.1 | `fonts-ubuntu` (UFL, section `non-free` chez Debian) n'est plus installée |
 | TestDisk (paquet Debian) | GPL-2.0+ | |
 | SecMet (`.deb`) et thème Plymouth « secmet » | voir §1 et §6.1 | |
 

@@ -154,6 +154,7 @@ in_chroot apt-get update -qq
 # bureau, déjà celle de l'écran de démarrage) pour fonts-ubuntu, dans
 # non-free chez Debian. language-pack-fr et language-pack-gnome-fr n'ont pas
 # d'équivalent : chez Debian, les traductions sont dans chaque paquet.
+# fonts-noto-core : Noto Sans, police de SecMet (celle du banc), 12 Mo.
 in_chroot apt-get install -y -qq --no-install-recommends \
     linux-image-amd64 "${FIRMWARE[@]}" \
     live-boot live-boot-initramfs-tools initramfs-tools \
@@ -168,7 +169,7 @@ in_chroot apt-get install -y -qq --no-install-recommends \
     mate-polkit \
     xfce4-whiskermenu-plugin arc-theme elementary-xfce-icon-theme fonts-cantarell \
     plymouth plymouth-themes librsvg2-common \
-    fonts-dejavu fonts-noto-color-emoji adwaita-icon-theme gnome-themes-extra \
+    fonts-dejavu fonts-noto-core fonts-noto-color-emoji adwaita-icon-theme gnome-themes-extra \
     libgtk-4-1 exfatprogs dosfstools e2fsprogs fdisk parted \
     less nano time >/tmp/apt.log 2>&1 || { tail -40 /tmp/apt.log; exit 1; }
 

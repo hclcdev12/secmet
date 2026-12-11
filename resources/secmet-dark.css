@@ -1,0 +1,108 @@
+/*
+ * SecMet — palette sombre propre (chargée seulement en thème sombre).
+ *
+ * L'apparence ne dépend plus du thème GTK installé : celle du banc
+ * (Linux Mint, Mint-Y-Dark-Aqua), retenue, est reprise partout, y compris
+ * sur la clé dont le thème GTK 4 par défaut donnait un gris neutre, des
+ * boutons en relief et un bleu foncé. Les couleurs nommées ci-dessous
+ * remplacent celles du thème (priorité application).
+ */
+@define-color secmet_accent #1f9ede;
+
+@define-color theme_bg_color #2e2e33;
+@define-color theme_fg_color rgba(255, 255, 255, 0.87);
+@define-color theme_base_color #2e2e33;
+@define-color theme_text_color #dadada;
+@define-color theme_selected_bg_color #1f9ede;
+@define-color theme_selected_fg_color #ffffff;
+@define-color borders #202023;
+
+@define-color window_bg_color #2e2e33;
+@define-color window_fg_color rgba(255, 255, 255, 0.87);
+@define-color view_bg_color #2e2e33;
+@define-color view_fg_color #dadada;
+@define-color card_bg_color #333338;
+@define-color card_fg_color rgba(255, 255, 255, 0.87);
+@define-color dialog_bg_color #2e2e33;
+@define-color dialog_fg_color rgba(255, 255, 255, 0.87);
+@define-color popover_bg_color #333338;
+@define-color popover_fg_color rgba(255, 255, 255, 0.87);
+@define-color headerbar_bg_color #222226;
+@define-color headerbar_fg_color rgba(255, 255, 255, 0.87);
+@define-color headerbar_border_color #202023;
+@define-color headerbar_backdrop_color #222226;
+@define-color accent_bg_color #1f9ede;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #1f9ede;
+
+window.secmet-theme-dark,
+window.secmet-theme-dark.background {
+    background-color: #2e2e33;
+    color: rgba(255, 255, 255, 0.87);
+}
+
+.secmet-theme-dark headerbar {
+    background: #222226;
+    color: rgba(255, 255, 255, 0.87);
+    box-shadow: inset 0 -1px #202023;
+}
+
+/* Boutons plats (Mint-Y) : fond à peine plus clair que la fenêtre, bord
+ * sombre fin, sans relief ; dans la barre de titre, sans fond. */
+.secmet-theme-dark button {
+    background-image: none;
+    background-color: #333338;
+    border: 1px solid #202023;
+    border-radius: 3px;
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.87);
+}
+.secmet-theme-dark button:hover {
+    background-color: #3f3f46;
+}
+.secmet-theme-dark button:active,
+.secmet-theme-dark button:checked {
+    background-color: #1f9ede;
+    color: #ffffff;
+}
+.secmet-theme-dark button:disabled {
+    background-color: #333339;
+    color: alpha(white, 0.5);
+}
+.secmet-theme-dark headerbar button,
+.secmet-theme-dark headerbar windowcontrols button {
+    background-color: transparent;
+    border-color: transparent;
+}
+.secmet-theme-dark headerbar button:hover {
+    background-color: rgba(87, 87, 97, 0.4);
+}
+
+.secmet-theme-dark progressbar > trough {
+    background-color: #222226;
+}
+
+/* Boutons d'action du thème : bouton principal en accent, bouton
+ * destructif (lancer la suppression) en rouge, comme avant. */
+.secmet-theme-dark button.suggested-action {
+    background-color: #1f9ede;
+    border-color: #1a87bd;
+    color: #ffffff;
+}
+.secmet-theme-dark button.suggested-action:hover {
+    background-color: #35a8e2;
+}
+.secmet-theme-dark button.destructive-action {
+    background-color: #c01c28;
+    border-color: #a51d2d;
+    color: #ffffff;
+}
+.secmet-theme-dark button.destructive-action:hover {
+    background-color: #d42c38;
+}
+.secmet-theme-dark button.suggested-action:disabled,
+.secmet-theme-dark button.destructive-action:disabled {
+    background-color: #333339;
+    border-color: #202023;
+    color: alpha(white, 0.5);
+}
