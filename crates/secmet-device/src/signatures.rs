@@ -96,9 +96,15 @@ pub fn scan_buffers(head: &[u8], tail: &[u8], tail_offset: u64, block_size: u64)
     } else if boot_signature && (at(head, 54, b"FAT1") || at(head, 82, b"FAT32   ")) {
         push(SignatureType::Fat, 0);
     } else if boot_signature {
-        // MBR : au moins une entrée de partition avec un type non nul.
-        let has_entry = (0..4).any(|i| head.get(446 + 16 * i + 4).is_some_and(|&t| t != 0));
-        if has_entry {
+        // MBR : au moins une entrée de partition avec un type non nul, et
+        // des indicateurs d'amorçage valides (0x00 ou 0x80) sur les quatre
+        // entrées, comme libblkid. Sans ce contrôle, un motif constructeur
+        // répété finissant par 0x55AA (Seagate ST500DM002, effacement ATA
+        // amélioré : 33 CC 55 AA sur tout le disque) passait pour une MBR.
+        let entry = |i: usize, field: usize| head.get(446 + 16 * i + field).copied();
+        let boot_flags_valid = (0..4).all(|i| matches!(entry(i, 0), Some(0x00 | 0x80)));
+        let has_entry = (0..4).any(|i| entry(i, 4).is_some_and(|t| t != 0));
+        if boot_flags_valid && has_entry {
             push(SignatureType::Mbr, 0);
         }
     }
@@ -245,6 +251,25 @@ mod tests {
         head[54..58].fill(0);
         head[82..90].copy_from_slice(b"FAT32   ");
         assert_eq!(kinds(&head, &tail), [SignatureType::Fat]);
+    }
+
+    #[test]
+    fn vendor_erase_pattern_is_not_an_mbr() {
+        // Motif relu sur un Seagate ST500DM002 après ATA Security Erase
+        // amélioré : 33 CC 55 AA répété, donc 0x55AA à 510 et des « types »
+        // non nuls, mais des indicateurs d'amorçage impossibles (0x33).
+        let (mut head, tail) = blank();
+        for chunk in head.chunks_mut(4) {
+            chunk.copy_from_slice(&[0x33, 0xcc, 0x55, 0xaa]);
+        }
+        assert!(kinds(&head, &tail).is_empty());
+        // Une vraie MBR à indicateur actif reste détectée.
+        let (mut head, tail) = blank();
+        head[510] = 0x55;
+        head[511] = 0xaa;
+        head[446] = 0x80;
+        head[446 + 4] = 0x07;
+        assert_eq!(kinds(&head, &tail), [SignatureType::Mbr]);
     }
 
     #[test]
