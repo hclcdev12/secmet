@@ -1,6 +1,6 @@
 # Annexe K — Présentation du produit
 
-> Documentation SecMet — v0.6.8
+> Documentation SecMet — v0.6.9
 
 ## Pourquoi existe-t-elle ?
 

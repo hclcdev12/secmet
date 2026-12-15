@@ -1,9 +1,9 @@
 # Annexe J — Licences tierces
 
-> Documentation SecMet — v0.6.8
+> Documentation SecMet — v0.6.9
 >
 > Document de conformité pour la distribution et la commercialisation de SecMet.  
-> **Version produit** : 0.6.8  
+> **Version produit** : 0.6.9  
 > **Date** : 15 décembre 2026
 >
 > Ce document décrit l'état du dépôt et des livrables ; il n'est pas un avis juridique. Les points marqués « à valider » relèvent d'un juriste.
@@ -64,7 +64,7 @@ Les fenêtres « À propos » de l'application (bouton de la barre de titre, en 
 
 ## 2. Crates Rust (liaison statique)
 
-Les binaires SecMet sont liés **statiquement** aux crates Rust de leur graphe de dépendances. Comptes de la 0.6.8, inchangés depuis la 0.6.7 (crates distinctes, nom et version, hors crates du projet ; commandes ci-dessous) :
+Les binaires SecMet sont liés **statiquement** aux crates Rust de leur graphe de dépendances. Comptes de la 0.6.9, inchangés depuis la 0.6.7 (crates distinctes, nom et version, hors crates du projet ; commandes ci-dessous) :
 
 | Livrable / cible | Crates compilées dans le binaire |
 |---|---|
@@ -316,7 +316,7 @@ dpkg-query -W -f '${Package} ${Version}\n'
 3. ~~publier avec chaque image de clé la liste de ses paquets (§7.2)~~ : fait en 0.5.0 ;
 4. faire valider par un juriste le traitement des marques (§7.3 : Debian à partir de la 0.5.0, Ubuntu pour les images antérieures).
 
-En 0.6.8, restent à faire le point 1 (archive des sources, ou offre écrite avec son titulaire pour tous les livrables) et le point 4.
+En 0.6.9, restent à faire le point 1 (archive des sources, ou offre écrite avec son titulaire pour tous les livrables) et le point 4.
 
 ---
 

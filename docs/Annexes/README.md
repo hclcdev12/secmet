@@ -1,6 +1,6 @@
 # Annexes du Cahier des charges SecMet
 
-Index des annexes de la documentation SecMet, issues du cahier des charges du projet (produit v0.6.8, index mis à jour le 2026-12-15).
+Index des annexes de la documentation SecMet, issues du cahier des charges du projet (produit v0.6.9, index mis à jour le 2026-12-15).
 
 | Annexe | Titre | Description |
 |--------|-------|-------------|

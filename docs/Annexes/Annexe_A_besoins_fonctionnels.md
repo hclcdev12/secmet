@@ -1,6 +1,6 @@
 # Annexe A — Besoins fonctionnels
 
-> Documentation SecMet — v0.6.8
+> Documentation SecMet — v0.6.9
 
 Les besoins ci-dessous expriment **ce que le client attend du produit**, indépendamment des choix techniques de réalisation.
 
