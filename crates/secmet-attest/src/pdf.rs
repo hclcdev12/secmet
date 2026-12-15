@@ -1191,7 +1191,13 @@ fn certificate_page_with(
 
 /// Largeurs des colonnes du tableau de lot : n°, disque, type, modèle,
 /// série, capacité, méthode, durée, résultat.
-const LOT_WIDTHS: [f64; 9] = [16.0, 40.0, 44.0, 96.0, 82.0, 50.0, 103.0, 38.0, 42.0];
+///
+/// Mesurées sur les cas réels : n° jusqu'à 99, « nvme0n1 », « HDD-USB »,
+/// références de modèle d'un seul tenant (« MZVLB512HBJQ-000L7 »), série
+/// de 17 caractères en chasse fixe, titres « KAPAZITÄT » et « ERGEBNIS »,
+/// mention de destruction en gras (« VERNICHTEN », la plus longue) ; la
+/// méthode se replie sur plusieurs lignes.
+const LOT_WIDTHS: [f64; 9] = [20.0, 40.0, 43.0, 90.0, 88.0, 44.0, 91.0, 38.0, 57.0];
 
 /// Titres des colonnes du tableau de lot.
 fn lot_titles(t: &Texts) -> [&'static str; 9] {
@@ -1239,7 +1245,7 @@ fn destroy_count(certs: &[RenderedCertificate]) -> usize {
 }
 
 /// Largeurs des colonnes du bordereau : n°, disque, modèle, série, sort, raisons.
-const DESTROY_WIDTHS: [f64; 6] = [16.0, 40.0, 110.0, 96.0, 88.0, 161.0];
+const DESTROY_WIDTHS: [f64; 6] = [20.0, 40.0, 110.0, 96.0, 88.0, 157.0];
 
 fn destroy_titles(t: &Texts) -> [&'static str; 6] {
     let c = t.lot_columns;
@@ -1278,8 +1284,12 @@ fn destruction_rows(certs: &[RenderedCertificate], lang: Lang) -> Vec<LotRow> {
                 .zip(DESTROY_WIDTHS.iter())
                 .enumerate()
                 .map(|(col, (value, w))| {
-                    let font = if col == 3 { Font::Mono } else { Font::Regular };
-                    wrap(value, font, LOT_CELL_SIZE, w - 2.0 * LOT_CELL_PAD)
+                    wrap(
+                        value,
+                        lot_cell_font(col, 4, 3),
+                        LOT_CELL_SIZE,
+                        w - 2.0 * LOT_CELL_PAD,
+                    )
                 })
                 .collect();
             let lines = cells.iter().map(Vec::len).max().unwrap_or(1).max(1) as f64;
@@ -1385,6 +1395,18 @@ const LOT_CELL_PAD: f64 = 4.0;
 const LOT_LINE: f64 = 9.5;
 const LOT_HEAD_H: f64 = 20.0;
 
+/// Police d'une cellule, la même pour la mesure et pour le tracé
+/// ([`draw_table`]) : résultat en gras, série en chasse fixe.
+fn lot_cell_font(col: usize, result_col: usize, mono_col: usize) -> Font {
+    if col == result_col {
+        Font::Bold
+    } else if col == mono_col {
+        Font::Mono
+    } else {
+        Font::Regular
+    }
+}
+
 /// Cellules d'une ligne du tableau, déjà repliées, et leur couleur.
 struct LotRow {
     cells: Vec<Vec<String>>,
@@ -1445,8 +1467,12 @@ fn lot_row(n: usize, cert: &RenderedCertificate, t: &Texts, show_machine: bool) 
         .zip(LOT_WIDTHS.iter())
         .enumerate()
         .map(|(col, (value, w))| {
-            let font = if col == 4 { Font::Mono } else { Font::Regular };
-            wrap(value, font, LOT_CELL_SIZE, w - 2.0 * LOT_CELL_PAD)
+            wrap(
+                value,
+                lot_cell_font(col, 8, 4),
+                LOT_CELL_SIZE,
+                w - 2.0 * LOT_CELL_PAD,
+            )
         })
         .collect();
     if show_machine && !a.bench.serial.is_empty() {
@@ -1459,7 +1485,12 @@ fn lot_row(n: usize, cert: &RenderedCertificate, t: &Texts, show_machine: bool) 
         ));
     }
     if destroy.is_some() {
-        cells[8].push(t.lot_destroy_tag.to_string());
+        cells[8].extend(wrap(
+            t.lot_destroy_tag,
+            Font::Bold,
+            LOT_CELL_SIZE,
+            LOT_WIDTHS[8] - 2.0 * LOT_CELL_PAD,
+        ));
     }
     let lines = cells.iter().map(Vec::len).max().unwrap_or(1).max(1) as f64;
     LotRow {
@@ -1469,8 +1500,12 @@ fn lot_row(n: usize, cert: &RenderedCertificate, t: &Texts, show_machine: bool) 
     }
 }
 
+/// Hauteur de la carte « Attestations signées » et de son espacement.
+const LOT_ATTESTATION_H: f64 = CARD_HEAD_H + 2.0 * CARD_PAD + 3.0 * ROW_STEP + 11.0 + GAP;
+
 /// Hauteur disponible pour les lignes du tableau sur la première page
-/// (sous les cartes) et sur les pages suivantes.
+/// (sous les cartes) et sur les pages suivantes, sans la carte des
+/// attestations (dernière page seulement).
 fn lot_table_budget(first_page: bool) -> f64 {
     let header_and_banner = 44.0 + 12.0 + GAP + 52.0 + GAP;
     let cards = if first_page {
@@ -1478,26 +1513,35 @@ fn lot_table_budget(first_page: bool) -> f64 {
     } else {
         0.0
     };
-    let attestation_card = CARD_HEAD_H + 2.0 * CARD_PAD + 3.0 * ROW_STEP + 11.0 + GAP;
-    PAGE_H - 2.0 * MARGIN - header_and_banner - cards - attestation_card - FOOTER_H - LOT_HEAD_H
+    PAGE_H - 2.0 * MARGIN - header_and_banner - cards - FOOTER_H - LOT_HEAD_H
 }
 
-/// Découpe les lignes du lot en pages : `(début, fin)` par page.
+/// Découpe les lignes du lot en pages : `(début, fin)` par page. La carte
+/// des attestations ne figure qu'une fois, après la fin du tableau : seule
+/// la dernière page lui réserve sa place.
 pub fn lot_pages(certs: &[RenderedCertificate], lang: Lang) -> Vec<(usize, usize)> {
     let t = lang.texts();
+    let heights: Vec<f64> = certs
+        .iter()
+        .enumerate()
+        .map(|(i, cert)| lot_row(i + 1, cert, t, several_machines(certs)).height)
+        .collect();
     let mut pages = Vec::new();
     let mut start = 0;
     let mut used = 0.0;
-    let mut budget = lot_table_budget(true);
-    for (i, cert) in certs.iter().enumerate() {
-        let h = lot_row(i + 1, cert, t, several_machines(certs)).height;
-        if used + h > budget && i > start {
+    for (i, h) in heights.iter().enumerate() {
+        if used + h > lot_table_budget(pages.is_empty()) && i > start {
             pages.push((start, i));
             start = i;
             used = 0.0;
-            budget = lot_table_budget(false);
         }
         used += h;
+    }
+    // Dernière page trop pleine pour la carte : sa dernière ligne passe sur
+    // une page de plus, qui porte la fin du tableau et la carte.
+    if used + LOT_ATTESTATION_H > lot_table_budget(pages.is_empty()) && certs.len() - start > 1 {
+        pages.push((start, certs.len() - 1));
+        start = certs.len() - 1;
     }
     pages.push((start, certs.len()));
     pages
@@ -1535,12 +1579,11 @@ fn draw_table(
     for row in rows {
         let mut x = MARGIN;
         for (col, (cell, w)) in row.cells.iter().zip(widths.iter()).enumerate() {
-            let (font, color) = if col == result_col {
-                (Font::Bold, row.result_color)
-            } else if col == mono_col {
-                (Font::Mono, INK)
+            let font = lot_cell_font(col, result_col, mono_col);
+            let color = if col == result_col {
+                row.result_color
             } else {
-                (Font::Regular, INK)
+                INK
             };
             for (k, line) in cell.iter().enumerate() {
                 canvas.text(
@@ -1576,6 +1619,41 @@ fn lot_period(certs: &[RenderedCertificate], t: &Texts) -> String {
     }
 }
 
+/// Carte « Attestations signées » de la synthèse d'un lot, calée au-dessus
+/// du pied de page (ou sous `y` si le tableau descend plus bas).
+fn attestation_card(
+    canvas: &mut Canvas,
+    t: &Texts,
+    certs: &[RenderedCertificate],
+    lot_id: &str,
+    y: f64,
+) {
+    let key = &certs[0].signed;
+    let attestation = [
+        Row::new(
+            t.attestations,
+            fill(
+                t.attestations_value,
+                &[("n", &certs.len().to_string()), ("lot", lot_id)],
+            ),
+        ),
+        Row::new(t.signing_key, signing_key_value(key, t)),
+        Row::mono(t.public_key, key.public_key.clone()),
+    ];
+    let inner_w = CONTENT_W - 2.0 * CARD_PAD;
+    let h = CARD_HEAD_H + 2.0 * CARD_PAD + rows_height(&attestation, inner_w - LABEL_W);
+    let top = (MARGIN + FOOTER_H + 4.0 + h).min(y);
+    card(
+        canvas,
+        MARGIN,
+        top,
+        CONTENT_W,
+        t.card_attestations,
+        &attestation,
+        h,
+    );
+}
+
 /// Pages de synthèse d'un lot : en-tête, bandeau, cartes « Machine &
 /// équipement » et « Session », tableau des disques (paginé), attestations.
 ///
@@ -1609,7 +1687,9 @@ pub fn summary_pages(
         ("failed", failed.to_string()),
     ];
     let counts: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    for (page_index, (start, end)) in lot_pages(certs, lang).into_iter().enumerate() {
+    let layout = lot_pages(certs, lang);
+    let last_page = layout.len() - 1;
+    for (page_index, (start, end)) in layout.into_iter().enumerate() {
         let mut canvas = Canvas::default();
         let mut y = header(&mut canvas, logo, t.lot_title, t.lot_subtitle);
         let (tone, title, subtitle) = if failed == 0 {
@@ -1670,31 +1750,11 @@ pub fn summary_pages(
         let table_h = draw_lot_table(&mut canvas, t, y, &rows[start..end]);
         y -= table_h + GAP;
 
-        // Attestations : calées au-dessus du pied de page.
-        let key = &certs[0].signed;
-        let attestation = [
-            Row::new(
-                t.attestations,
-                fill(
-                    t.attestations_value,
-                    &[("n", &certs.len().to_string()), ("lot", lot_id)],
-                ),
-            ),
-            Row::new(t.signing_key, signing_key_value(key, t)),
-            Row::mono(t.public_key, key.public_key.clone()),
-        ];
-        let inner_w = CONTENT_W - 2.0 * CARD_PAD;
-        let h = CARD_HEAD_H + 2.0 * CARD_PAD + rows_height(&attestation, inner_w - LABEL_W);
-        let top = (MARGIN + FOOTER_H + 4.0 + h).min(y);
-        card(
-            &mut canvas,
-            MARGIN,
-            top,
-            CONTENT_W,
-            t.card_attestations,
-            &attestation,
-            h,
-        );
+        // Attestations : une seule fois, après la fin du tableau, calées
+        // au-dessus du pied de page de la dernière page de synthèse.
+        if page_index == last_page {
+            attestation_card(&mut canvas, t, certs, lot_id, y);
+        }
 
         footer(
             &mut canvas,
@@ -2039,6 +2099,25 @@ mod tests {
         assert_eq!(page_count(&pdf), pages.len() + 60);
         assert_eq!(lot_pages(&rendered(2), Lang::Fr).len(), 1);
         assert!(render(&[], None).is_err());
+    }
+
+    #[test]
+    fn attestation_card_appears_once_after_the_table() {
+        let count =
+            |pdf: &[u8], needle: &[u8]| pdf.windows(needle.len()).filter(|w| *w == needle).count();
+        let needle = b"une par disque";
+        let small = render(&rendered(2), None).unwrap();
+        let once = count(&small, needle);
+        assert!(once >= 1, "carte des attestations absente");
+        for n in [12, 13, 60] {
+            let certs = rendered(n);
+            assert!(
+                lot_pages(&certs, Lang::Fr).len() >= 2,
+                "{n} disques sur une page"
+            );
+            let pdf = render(&certs, None).unwrap();
+            assert_eq!(count(&pdf, needle), once, "{n} disques : carte répétée");
+        }
     }
 
     /// Un JPEG minimal (SOF0 300×80) pour le logo personnalisé : seul
