@@ -33,4 +33,4 @@ Remettez au client le PDF **et** le fichier `.json` qui l'accompagne : le `.json
 | Disque **INDISPONIBLE** | Lisez le motif sous son nom (souvent « monté » ou « disque système »). Le disque système du poste n'est jamais effaçable. |
 | Disque **GELÉ** | Cliquez **Dégeler**, puis **Mettre en veille**. Réveillez le poste avec le bouton d'alimentation, puis cliquez **Rafraîchir**. |
 | Disque **VERROUILLÉ** | Mot de passe connu : **Déverrouiller**. Sinon : **Marquer à détruire**. |
-| Bouton **Retirer la zone cachée** sur un disque | Cliquez-le avant de lancer l'effacement. |
+| « zone cachée, retirée au lancement » sous un disque | Rien à faire : SecMet la retire en lançant l'effacement (le disque se reconnecte quelques secondes). |

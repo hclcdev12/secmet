@@ -103,7 +103,7 @@ const DISK_CHANGED: &str = "disk_changed";
 /// Message du refus d'un disque échangé : cite ce qui diffère réellement
 /// (le numéro de série n'était cité qu'une fois inconnu des deux côtés,
 /// alors que la taille changeait : campagne de la 0.6.8-rc1).
-fn disk_changed_message(disk: &str, expected: &Disk, scan: &ScanResult) -> String {
+pub(super) fn disk_changed_message(disk: &str, expected: &Disk, scan: &ScanResult) -> String {
     let shown = expected.serial.trim();
     let found = scan.identity.serial.trim();
     let size_differs = expected.size_bytes > 0
@@ -393,6 +393,10 @@ fn unrunnable_disposition(reasons: &[String]) -> (&'static str, Vec<String>) {
     if has("InspectionFailedNoFallback") || has("NoMethodAvailable") {
         codes.push("NoMethod".to_string());
     }
+    // Zone cachée non retirée au lancement : rien n'a été effacé.
+    if has(helper_client::NOTE_HIDDEN_AREA) {
+        codes.push("HiddenAreaNotErased".to_string());
+    }
     ("retry", codes)
 }
 
@@ -465,6 +469,155 @@ pub(super) fn launch_erase_operations_with_passes(
     }
     smart_auth_ok.set(true);
 
+    let w = LaunchWidgets {
+        window,
+        all_widgets,
+        global_status,
+        start_button,
+        retry_failed_button,
+        refresh_button,
+        select_all_button,
+        select_all_updating,
+        selected_total_label,
+        job_states,
+        pdf_button,
+        testdisk_button,
+        defrozen_button,
+        operations_active,
+    };
+    // Zones cachées (HPA seule, port SATA natif) retirées avant d'ouvrir la
+    // session de certificats et l'entrée du lot : l'un et l'autre portent
+    // d'emblée la capacité entière, et aucun effacement ne tourne pendant
+    // qu'`ignore_hpa` est modifié.
+    let to_prepare: Vec<Disk> = selected_disks
+        .iter()
+        .map(|(_, d)| d)
+        .filter(|d| d.hpa_removable())
+        .cloned()
+        .collect();
+    if to_prepare.is_empty() {
+        start_jobs(w, selected_disks, hdd_passes, HiddenAreaPrep::default());
+        return;
+    }
+    w.operations_active.set(true);
+    let prep_guard = crate::busy::begin(crate::busy::BusyKind::Erase);
+    w.defrozen_button.set_sensitive(false);
+    w.refresh_button.set_sensitive(false);
+    w.select_all_button.set_sensitive(false);
+    w.retry_failed_button.set_sensitive(false);
+    w.pdf_button.set_sensitive(false);
+    w.testdisk_button.set_sensitive(false);
+    for widget in w.all_widgets.borrow().iter() {
+        widget.checkbox.set_sensitive(false);
+    }
+    super::disk_list::refresh_action_buttons(&w.all_widgets.borrow());
+    let status = w.global_status.clone();
+    super::hidden_area_ui::remove_before_erase(to_prepare, status, move |results| {
+        let mut selected_disks = selected_disks;
+        let prep = apply_hidden_area_removals(&w.all_widgets, &mut selected_disks, results);
+        start_jobs(w, selected_disks, hdd_passes, prep);
+        drop(prep_guard);
+    });
+}
+
+/// Éléments de la fenêtre que le lancement pilote.
+#[derive(Clone)]
+struct LaunchWidgets {
+    window: ApplicationWindow,
+    all_widgets: Rc<RefCell<Vec<DiskWidget>>>,
+    global_status: Label,
+    start_button: Button,
+    retry_failed_button: Button,
+    refresh_button: Button,
+    select_all_button: CheckButton,
+    select_all_updating: Rc<Cell<bool>>,
+    selected_total_label: Label,
+    job_states: Rc<RefCell<HashMap<String, JobRecord>>>,
+    pdf_button: Button,
+    testdisk_button: Button,
+    defrozen_button: Button,
+    operations_active: Rc<Cell<bool>>,
+}
+
+/// Issue du retrait des zones cachées, par nom de disque.
+#[derive(Default)]
+struct HiddenAreaPrep {
+    /// Zone retirée : secteurs visibles avant et après.
+    removed: HashMap<String, (u64, u64)>,
+    /// Retrait impossible : message pour l'opérateur, disque non effacé.
+    failed: HashMap<String, String>,
+}
+
+/// Motif d'échec : zone cachée non retirée, le disque n'a pas été effacé.
+const HIDDEN_AREA_KEPT: &str = "hidden_area_kept";
+
+/// Applique le résultat des retraits : un disque revenu entier prend sa
+/// nouvelle inspection (taille, empreinte) dans la sélection et dans la
+/// liste, pour que le lancement, le certificat et le lot le voient entier.
+fn apply_hidden_area_removals(
+    all_widgets: &Rc<RefCell<Vec<DiskWidget>>>,
+    selected_disks: &mut [(DiskWidget, Disk)],
+    mut results: HashMap<String, Result<super::hidden_area_ui::Removed, String>>,
+) -> HiddenAreaPrep {
+    let mut prep = HiddenAreaPrep::default();
+    for (widget, disk) in selected_disks.iter_mut() {
+        match results.remove(&disk.name) {
+            Some(Ok(removed)) => {
+                disk.apply_scan(&removed.scan);
+                widget.disk = disk.clone();
+                if let Some(listed) = all_widgets
+                    .borrow_mut()
+                    .iter_mut()
+                    .find(|w| w.disk.name == disk.name)
+                {
+                    listed.disk = disk.clone();
+                    let (can_shred, reason) = disk.can_be_shredded();
+                    listed
+                        .subtitle_label
+                        .set_text(&super::disk_list::disk_subtitle_text(
+                            disk, can_shred, &reason,
+                        ));
+                }
+                prep.removed.insert(
+                    disk.name.clone(),
+                    (removed.sectors_before, removed.sectors_after),
+                );
+            }
+            Some(Err(message)) => {
+                prep.failed.insert(disk.name.clone(), message);
+            }
+            None => {}
+        }
+    }
+    prep
+}
+
+/// Lancement proprement dit : session de certificats, entrée du lot, puis
+/// un job par disque.
+fn start_jobs(
+    w: LaunchWidgets,
+    selected_disks: Vec<(DiskWidget, Disk)>,
+    hdd_passes: u8,
+    prep: HiddenAreaPrep,
+) {
+    let LaunchWidgets {
+        window,
+        all_widgets,
+        global_status,
+        start_button,
+        retry_failed_button,
+        refresh_button,
+        select_all_button,
+        select_all_updating,
+        selected_total_label,
+        job_states,
+        pdf_button,
+        testdisk_button,
+        defrozen_button,
+        operations_active,
+    } = w;
+    let prep = Rc::new(prep);
+
     // Entrée du lot écrite avant tout effacement : un lot qui ne peut plus
     // être écrit bloque le lancement (audit de logique du 2026-12-08, M1).
     let disks_for_session: Vec<Disk> = selected_disks.iter().map(|(_, d)| d.clone()).collect();
@@ -475,6 +628,17 @@ pub(super) fn launch_erase_operations_with_passes(
         start_button.set_sensitive(true);
         refresh_button.set_sensitive(true);
         select_all_button.set_sensitive(true);
+        // Après un retrait de zone cachée, l'interface avait été figée.
+        operations_active.set(false);
+        defrozen_button.set_sensitive(true);
+        for widget in all_widgets.borrow().iter() {
+            widget
+                .checkbox
+                .set_sensitive(widget.disk.can_be_shredded().0);
+        }
+        super::disk_list::refresh_action_buttons(&all_widgets.borrow());
+        update_pdf_button_state(&pdf_button);
+        update_testdisk_button_state(&testdisk_button, &all_widgets, &operations_active);
         return;
     }
 
@@ -595,6 +759,7 @@ pub(super) fn launch_erase_operations_with_passes(
         let status_badge = widget.status_badge.clone();
         let tx_for_disk = tx.clone();
         let delay_ms = (idx as u64) * 250;
+        let prep = prep.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(delay_ms), move || {
             certificate::mark_disk_started(&disk_name_for_start, &disk_for_cert);
             logger::log_disk_section_begin(
@@ -602,6 +767,9 @@ pub(super) fn launch_erase_operations_with_passes(
                 &disk_for_cert.path,
                 &disk_trace_subtitle(&disk_for_cert),
             );
+            if let Some((before, after)) = prep.removed.get(&disk_name_for_start) {
+                logger::log_hidden_area_removed(&disk_name_for_start, *before, *after);
+            }
             job_states_for_start
                 .borrow_mut()
                 .entry(disk_name_for_start.clone())
@@ -619,8 +787,22 @@ pub(super) fn launch_erase_operations_with_passes(
                     testdisk_summary: None,
                 });
             set_status_badge(&status_badge, &tr("EN COURS"), "status-running");
-            let expected = disk_for_cert.clone();
             let tx = tx_for_disk.clone();
+            if let Some(message) = prep.failed.get(&disk_name_for_start) {
+                // Zone cachée non retirée : le disque n'est pas effacé.
+                let _ = tx.send((
+                    disk_name_for_start.clone(),
+                    EraseEvent::Failed(
+                        CallError {
+                            kind: HIDDEN_AREA_KEPT.into(),
+                            message: message.clone(),
+                        },
+                        vec![helper_client::NOTE_HIDDEN_AREA.to_string()],
+                    ),
+                ));
+                return glib::ControlFlow::Break;
+            }
+            let expected = disk_for_cert.clone();
             std::thread::spawn(move || run_job(expected, hdd_passes, tx));
             glib::ControlFlow::Break
         });

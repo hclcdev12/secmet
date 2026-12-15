@@ -244,9 +244,8 @@ impl Disk {
         !(self.size_bytes > 0 && size > 0 && self.size_bytes != size)
     }
 
-    /// Une HPA seule (sans DCO) subsiste sur un disque SATA natif : SecMet
-    /// peut la faire retirer par le noyau (bouton « Retirer la zone
-    /// cachée »).
+    /// Une HPA seule (sans DCO) subsiste sur un disque hors pont USB :
+    /// SecMet la fait retirer par le noyau au lancement de l'effacement.
     pub fn hpa_removable(&self) -> bool {
         let notes = self
             .verdict
@@ -375,7 +374,11 @@ impl Disk {
                 {
                     text.push_str(&tr(" — autres espaces de noms du contrôleur non couverts"));
                 }
-                if plan
+                if self.hpa_removable() {
+                    text.push_str(&tr(
+                        " — zone cachée (HPA) retirée au lancement : rien n'est écrit, le disque est reconnecté quelques secondes",
+                    ));
+                } else if plan
                     .notes
                     .iter()
                     .any(|n| n == helper_client::NOTE_HIDDEN_AREA)

@@ -140,6 +140,17 @@ pub fn begin_disk_section(disk_name: &str, device_path: &str, subtitle: &str) {
     }
 }
 
+/// Zone cachée (HPA) retirée au lancement, avant l'effacement : dans le
+/// journal et dans le fichier du disque (dont l'empreinte est signée avec
+/// le certificat).
+pub fn log_hidden_area_removed(disk_name: &str, sectors_before: u64, sectors_after: u64) {
+    let line = format!(
+        "Zone cachée (HPA) retirée avant effacement : {sectors_before} → {sectors_after} secteurs visibles"
+    );
+    log_timestamped(&format!("[{disk_name}] {line}"));
+    let _ = append_disk_file(disk_name, &format!("\n[{disk_name}] {line}\n"));
+}
+
 pub fn log_timestamped(message: &str) {
     let stamp = crate::clock::now().format("%H:%M:%S");
     let _ = append_journal(&format!("[{stamp}] {message}\n"));

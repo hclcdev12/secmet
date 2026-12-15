@@ -126,7 +126,7 @@ pub fn guidance_label(code: &str) -> String {
         "RemoveForeignPassword" => tr("retirer le mot de passe ATA posé par un tiers"),
         "AttachNatively" => tr("brancher le disque en SATA natif plutôt que sur un pont USB"),
         "RemoveHiddenArea" => tr(
-            "retirer la zone cachée (HPA) avec le bouton « Retirer la zone cachée » du disque, ou démarrer le poste sur la clé SecMet, puis relancer",
+            "relancer avec le disque sur un port SATA natif (SecMet retire la zone cachée au lancement), ou démarrer le poste sur la clé SecMet",
         ),
         other => other.to_string(),
     }

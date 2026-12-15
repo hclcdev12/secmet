@@ -132,6 +132,10 @@ pub fn log_testdisk_validation(
 
 /// Enregistre le verdict disque dans le journal (message court pour compatibilité).
 /// Ligne horodatée dans le journal, sans verdict ni changement d'état.
+pub fn log_hidden_area_removed(disk_name: &str, sectors_before: u64, sectors_after: u64) {
+    trace_log::log_hidden_area_removed(disk_name, sectors_before, sectors_after);
+}
+
 pub fn log_note(disk_name: &str, message: &str) {
     trace_log::log_timestamped(&format!("[{disk_name}] {message}"));
 }
