@@ -1,13 +1,13 @@
 # Annexe F — Spécification technique
 
-> Documentation SecMet — v0.6.7
+> Documentation SecMet — v0.6.8
 >
 > **Note** — Ce document décrit l'architecture et le fonctionnement technique du logiciel. Les besoins sont décrits dans les [annexes A](Annexe_A_besoins_fonctionnels.md) et [B](Annexe_B_besoins_non_fonctionnels.md), la clé USB et les lots dans l'[annexe M](Annexe_M_cle_live_lots.md), les mises à jour et la publication dans l'[annexe N](Annexe_N_mises_a_jour.md).
 
 | Champ | Valeur |
 |-------|--------|
 | **Produit** | SecMet |
-| **Version logicielle** | 0.6.7 |
+| **Version logicielle** | 0.6.8 |
 | **Identifiant application** | `com.secmet` |
 | **Paquet Debian** | `secmet` |
 | **Statut du document** | Spécification technique (v3) |
@@ -45,6 +45,7 @@ Lors du reconditionnement, du recyclage ou de la mise au rebut de matériel info
 - **v0.6.0 à v0.6.2** (27 novembre au 1er décembre 2026) : SecMet Regroupement (`secmet-consolidate`, annexe M §M.12), certificats d'un poste dans `~/Documents/SecMet-Certificats`, livrables d'un lot rangés en `groupe/`, `certificats/`, `preuves/`, liste des machines par numéro de série.
 - **v0.6.3 à v0.6.5** (1er au 7 décembre 2026) : corrections de l'audit du code du 1er décembre (paquet de mise à jour dans un dossier privé, relecture des témoins avant la commande firmware, liste de confiance dans le regroupement, zones cachées ATA, droits udisks2 de la clé, montage par la clé démarrée, lots refusés s'ils sortent de leur dossier), ed25519-dalek 3.
 - **v0.6.6 et v0.6.7** (7 décembre 2026) : serde_json corrigé (RUSTSEC-2026-0650) ; réserves de la recette de la 0.6.6 (numéro de certificat d'un disque relancé, `secmet-verify --manifest` depuis le dossier du lot, date des PDF de lot, fuseau de la date PDF, libellés traduits).
+- **v0.6.8** (11 décembre 2026) : corrections de l'audit de sécurité du 7 décembre et de l'audit de logique du 8 décembre : disque échangé refusé avant l'effacement, aucun certificat écrasé ni dupliqué par une relance, liaison perdue ou arrêt jamais classés « à détruire », numéros de série d'usine génériques, journal du lot qui fait foi, zones cachées (retrait de la HPA par le noyau, bouton « Retirer la zone cachée »), sortie du mode Failure du sanitize, espaces de noms NVMe actifs, version de la clé qui ne démarre pas écartée, paquet de mise à jour revérifié en root, root n'écrivant plus dans les dossiers de l'opérateur, veilleur de la clé, SecMet Clé USB revérifiant l'image en root, SecMet Regroupement plus strict ; campagne de test des rc1 à rc3 : PolicyKit de la clé en refus par défaut, état SMART global déduit des seuils derrière un pont USB, MBR reconnue seulement avec des indicateurs d'amorçage valides (motif d'effacement Seagate), palette sombre propre et police Noto Sans.
 
 Les journaux de `shred-graphique` sont migrés automatiquement vers `~/.secmet_logs/`.
 
@@ -76,7 +77,7 @@ Les journaux de `shred-graphique` sont migrés automatiquement vers `~/.secmet_l
 ### 2.1 Fonctionnalités incluses
 
 - Inventaire des disques par sysfs (transport SATA/SAS/USB/NVMe/virtio, taille, partitions, `rotational`), protections (racine, montages, swap, LVM/RAID/dm tracés par `slaves/`).
-- Identification firmware : IDENTIFY DEVICE (ATA, via SG_IO), Identify Controller / Namespace (NVMe), journal sanitize, SMART (attributs ATA avec seuils, page Health NVMe).
+- Identification firmware : IDENTIFY DEVICE (ATA, via SG_IO), Identify Controller / Namespace (NVMe), journal sanitize, SMART (attributs ATA avec seuils, page Health NVMe). Quand un pont USB-SATA ne transmet pas le verdict SMART RETURN STATUS, l'état global est déduit des attributs : en échec si une valeur est inférieure ou égale à son seuil non nul, inconnu si aucun seuil n'est lu (0.6.8).
 - Plan d'effacement par disque (moteur aligné sur NIST SP 800-88 ; politique par défaut `nist-800-88r1`, politique `nist-800-88r2` disponible dans le moteur, voir [Annexe E §4.1](Annexe_E_normes_conformite.md#41-nist-sp-800-88)) : Purge firmware, replis explicites, dégradation annoncée, écriture hôte en dernier.
 - Exécution par le helper : canaris avant commande firmware, sanitize sondé, Format NVM et SECURITY ERASE UNIT bloquants avec progression temporelle, écriture hôte `O_EXCL | O_DIRECT` avec débit et ETA, relecture d'échantillons, recherche de signatures résiduelles.
 - Sélection multiple, effacements en parallèle, Stop, relance des échoués.
@@ -181,7 +182,7 @@ flowchart TB
 | **EF-10** | Publier la progression : étape, phase, pourcentage, octets, débit, ETA, annulable | Barre et texte mis à jour ; Stop grisé pendant une commande non annulable |
 | **EF-11** | Annuler entre deux blocs ou deux sondages ; ne jamais interrompre une relecture après succès firmware | Statut ARRÊTÉ ; relecture complète |
 | **EF-12** | Dégel (bouton **Dégeler**) par veille système, refusé pendant un job | Gel ATA levé après reprise |
-| **EF-13** | Valider chaque étape : relecture d'échantillons (canaris, motif attendu, zéros), signatures résiduelles en tête et queue | Verdict de validation dans journaux et certificat |
+| **EF-13** | Valider chaque étape : relecture d'échantillons (canaris, motif attendu, zéros), signatures résiduelles en tête et queue (une MBR n'est reconnue qu'avec `0x55AA`, une entrée typée et des indicateurs d'amorçage `0x00` ou `0x80` sur les quatre entrées, comme libblkid : le motif `33 CC 55 AA` qu'un Seagate ST500DM002 écrit en ATA Security Erase amélioré passait pour une table de partitions jusqu'à la 0.6.7) | Verdict de validation dans journaux et certificat |
 | **EF-14** | SECURITY ERASE UNIT : mot de passe aléatoire enregistré dans le coffre avant SET PASSWORD, levé après ; levée automatique au scan suivant si interrompu | Disque jamais laissé verrouillé par SecMet ; refus consigné, entrée mise de côté |
 
 ### 4.3 Traçabilité et certificat
@@ -475,7 +476,7 @@ En mode clé (`SECMET_DATA_DIR`), la même arborescence vit sur `SECMET-DATA`, a
   "alg": "Ed25519", "key_id": "…", "public_key": "…",
   "payload": {
     "version": 1, "certificate_id": "SEC-…-sdc", "session_id": "SEC-…",
-    "issued_at": "…", "operator": "…", "software": "secmet 0.6.7",
+    "issued_at": "…", "operator": "…", "software": "secmet 0.6.8",
     "disk": {"name","model","serial","firmware","media","transport","capacity","size_bytes"},
     "erasure": {"method_code","method_label","nist_level","policy","outcome","started_at","finished_at","duration_seconds","caveats","disposition","disposition_reasons"},
     "validation": {"kind","seed","samples","anomalies","evidence_sha256","residual_signatures","verify_status"},
@@ -617,4 +618,4 @@ La clé USB SecMet, les lots persistants, les mises à jour signées avec instal
 
 ---
 
-*Document rédigé à partir de l'état du dépôt SecMet v0.6.7 (décembre 2026).*
+*Document rédigé à partir de l'état du dépôt SecMet v0.6.8 (décembre 2026).*

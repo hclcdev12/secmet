@@ -1,6 +1,6 @@
 # Annexe G — Guide utilisateur
 
-> Documentation SecMet — v0.6.7
+> Documentation SecMet — v0.6.8
 
 Ce guide est pensé pour un **atelier** : branchement de disques, effacement, vérification et archivage d'un certificat. SecMet fonctionne **localement sur le banc** : aucun serveur central ni service cloud n'est requis pour traiter les disques ni générer le certificat.
 
@@ -189,7 +189,7 @@ Après une session avec au moins un succès, **TestDisk** analyse en lecture seu
 ## 11) Badges et bouton **i**
 
 - **i vert** : SMART bon ; **w orange** : à surveiller ; **! rouge** : SMART dégradé (secteurs réalloués, panne prédite) ; la confirmation l'annonce et le certificat porte alors « destruction physique recommandée » après l'effacement. **? gris** : inspection firmware impossible (le disque reste effaçable par écriture hôte si rien d'autre ne l'interdit).
-- Le bouton **i** ouvre l'identité, les capacités (sanitize, Security, Format NVM), l'état ATA Security et la table SMART (attributs ATA avec seuils, page Health NVMe).
+- Le bouton **i** ouvre l'identité, les capacités (sanitize, Security, Format NVM), l'état ATA Security et la table SMART (attributs ATA avec seuils, page Health NVMe). Derrière un adaptateur USB qui ne transmet pas le verdict du disque, l'état global est déduit des attributs et de leurs seuils.
 
 ## Accessibilité visuelle (atelier)
 

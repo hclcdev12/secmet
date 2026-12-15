@@ -1,6 +1,6 @@
 # Annexe C — Plan de recette (critères d'acceptation)
 
-> Documentation SecMet — v0.6.7
+> Documentation SecMet — v0.6.8
 
 Le produit est considéré **conforme aux besoins exprimés** ([Annexe A](Annexe_A_besoins_fonctionnels.md), [Annexe B](Annexe_B_besoins_non_fonctionnels.md)) lorsque les scénarios suivants sont validés par le client (ou son représentant) sur un banc de test représentatif.
 

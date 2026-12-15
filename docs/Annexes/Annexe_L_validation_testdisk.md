@@ -1,6 +1,6 @@
 # Annexe L — Validation post-effacement TestDisk
 
-> Documentation SecMet — v0.6.7
+> Documentation SecMet — v0.6.8
 
 ## L.1 Objet
 

@@ -1,12 +1,12 @@
 # Annexes du Cahier des charges SecMet
 
-Index des annexes de la documentation SecMet, issues du cahier des charges du projet (produit v0.6.7, index mis à jour le 2026-12-07).
+Index des annexes de la documentation SecMet, issues du cahier des charges du projet (produit v0.6.8, index mis à jour le 2026-12-15).
 
 | Annexe | Titre | Description |
 |--------|-------|-------------|
 | [A](Annexe_A_besoins_fonctionnels.md) | Besoins fonctionnels | Tables BF-01 à BF-47 (disques, effacement, traçabilité, TestDisk, sort du support, clé USB et lots, mises à jour, regroupement des lots) |
 | [B](Annexe_B_besoins_non_fonctionnels.md) | Besoins non fonctionnels | Tables BNF-01 à BNF-16 (sécurité, fiabilité, autonomie) |
-| [C](Annexe_C_plan_de_recette.md) | Plan de recette | Scénarios R-01 à R-48 (dont clé et lots R-24 à R-40, mises à jour R-41 à R-46, clé 0.5.0 R-47, regroupement R-48), contrôles automatisés et règles de non-conformité |
+| [C](Annexe_C_plan_de_recette.md) | Plan de recette | Scénarios R-01 à R-50 (dont clé et lots R-24 à R-40, mises à jour R-41 à R-46, clé 0.5.0 R-47, regroupement R-48 et R-49, livrables rangés R-50), contrôles automatisés et règles de non-conformité |
 | [D](Annexe_D_glossaire.md) | Glossaire | Définitions métier : effacement, lots, clé USB, signatures, releases |
 | [E](Annexe_E_normes_conformite.md) | Normes et conformité | Alignement sur NIST SP 800-88 (Rev. 2, 2025, qui remplace la Rev. 1 ; seule politique du code depuis la 0.4.1), IEEE 2883, etc. ; aucune certification |
 | [F](Annexe_F_specification_technique.md) | Spécification technique | Architecture et modules |
