@@ -19,7 +19,7 @@ Le produit est considéré **conforme aux besoins exprimés** ([Annexe A](Annexe
 | R-08 | Migration depuis un dossier `~/.shred_graphique_logs/` existant | Données accessibles sous `~/.secmet_logs/` ; ancien dossier sauvegardé en `~/.shred_graphique_logs.bak` si fusion |
 | R-09 | Affichage du logo SecMet dans l'application et sur le PDF | Logo visible et lisible |
 | R-10 | Génération PDF avec sous-ensemble de disques cochés | PDF et JSON ne contiennent que les disques sélectionnés |
-| R-11 | Vérification post-effacement par relecture sur un effacement réussi | « Vérification : OK — N blocs relus, 0 anomalie » affiché ; en cas de KO, bouton « Détails vérification » accessible |
+| R-11 | Vérification post-effacement par relecture sur un effacement réussi | « Vérification : OK — 0 anomalie, aucune signature résiduelle » affiché (nombre de blocs relus dans « Détails vérification ») ; en cas de KO, bouton « Détails vérification » accessible |
 | R-12 | Tentative de lancement sans bit setuid sur `pkexec` | Application refuse de démarrer : fenêtre « SecMet ne peut pas démarrer » avec la consigne pour l'administrateur (`sudo chmod u+s …` ou réinstallation de `pkexec`), même texte sur la sortie d'erreur ; aucun repli sudo |
 | R-17 | Vérification d'un certificat hors ligne avec `secmet-verify` | Clé du banc inconnue → `clé non vérifiée`, code 1 ; avec `--trust <clé ou key_id>` → `VALIDE`, code 0 ; JSON altéré → `INVALIDE` |
 

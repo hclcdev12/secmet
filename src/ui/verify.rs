@@ -130,11 +130,11 @@ pub(super) fn apply_job_validation(
         match (report.outcome, validation) {
             (Outcome::Success, Some(v)) => (
                 VerifyState::Ok,
-                "Vérification : OK — {checked} blocs relus, {anomalies} anomalie, aucune signature résiduelle",
-                vec![
-                    ("checked", v.checked.to_string()),
-                    ("anomalies", v.anomalies.to_string()),
-                ],
+                // Sans le nombre de blocs relus : il ne dit rien à
+                // l'opérateur. Il reste dans « Détails vérification », au
+                // journal (ligne « Validation ») et au certificat.
+                "Vérification : OK — {anomalies} anomalie, aucune signature résiduelle",
+                vec![("anomalies", v.anomalies.to_string())],
                 "verify-ok",
                 true,
             ),
