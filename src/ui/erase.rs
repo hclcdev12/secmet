@@ -551,6 +551,26 @@ struct HiddenAreaPrep {
 /// Motif d'échec : zone cachée non retirée, le disque n'a pas été effacé.
 const HIDDEN_AREA_KEPT: &str = "hidden_area_kept";
 
+/// Écrit la session sur le disque (fin d'un disque, fin du lancement). Un
+/// échec (disque plein, support retiré) est dit à l'opérateur une fois par
+/// lancement : les résultats ne tiennent alors qu'à la mémoire de SecMet.
+fn persist_progress(window: &ApplicationWindow, warned: &Cell<bool>) {
+    if let Err(e) = certificate::save_progress() {
+        if !warned.replace(true) {
+            show_error_dialog(
+                window,
+                &tr("Résultats non enregistrés sur le disque"),
+                &trf(
+                    "Les résultats de cet effacement n'ont pas pu être écrits sur le disque \
+                     ({error}). Ils restent affichés : ne fermez pas SecMet avant d'avoir \
+                     généré les certificats.",
+                    &[("error", &e)],
+                ),
+            );
+        }
+    }
+}
+
 /// Applique le résultat des retraits : un disque revenu entier prend sa
 /// nouvelle inspection (taille, empreinte) dans la sélection et dans la
 /// liste, pour que le lancement, le certificat et le lot le voient entier.
@@ -810,6 +830,8 @@ fn start_jobs(
     drop(tx);
 
     let completed = Rc::new(Cell::new(0usize));
+    // Échec d'écriture de la progression : signalé une fois par lancement.
+    let progress_warned = Rc::new(Cell::new(false));
     let total = selected_disks.len();
     let disk_names: Vec<String> = selected_disks.iter().map(|(_, d)| d.name.clone()).collect();
     logger::log_operation_start(&disk_names);
@@ -848,6 +870,7 @@ fn start_jobs(
             let Some(widget) = widget else {
                 continue;
             };
+            let ended = matches!(event, EraseEvent::Done(_) | EraseEvent::Failed(..));
             match event {
                 EraseEvent::Started { token, method } => {
                     tokens_poll.borrow_mut().insert(disk_name.clone(), token);
@@ -1074,6 +1097,7 @@ fn start_jobs(
                         let name = disk_name.clone();
                         show_condemn_dialog(&window_clone, &title, &message, move || {
                             certificate::condemn_disk(&name, "LockedWithoutPassword");
+                            let _ = certificate::save_progress();
                             set_status_badge(&badge_button, &tr("À DÉTRUIRE"), "status-failed");
                             logger::log_disk_condemned(
                                 &name,
@@ -1103,6 +1127,12 @@ fn start_jobs(
                         show_error_dialog(&window_clone, &title, &error.message);
                     }
                 }
+            }
+            // Fin d'un disque : son résultat est écrit sur le disque tout de
+            // suite. Un plantage ou une coupure pendant les disques suivants
+            // ne le fait plus perdre (repris au démarrage suivant).
+            if ended {
+                persist_progress(&window_clone, &progress_warned);
             }
         }
 
@@ -1141,6 +1171,7 @@ fn start_jobs(
                 certificate::attach_session_log(log_path.display().to_string());
             }
             certificate::finalize_session();
+            persist_progress(&window_clone, &progress_warned);
             super::lot_ui::register_end(
                 &window_clone,
                 &global_status_clone,
@@ -1244,6 +1275,7 @@ fn apply_condemnation(
         certificate::attach_session_log(log_path.display().to_string());
     }
     certificate::finalize_session();
+    let _ = certificate::save_progress();
     super::lot_ui::register_end(&ctx.window, &ctx.global_status, std::slice::from_ref(&name));
 
     set_status_badge(&widget.status_badge, &tr("À DÉTRUIRE"), "status-failed");

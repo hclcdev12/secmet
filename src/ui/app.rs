@@ -26,7 +26,7 @@ use super::disk_list::{
     update_select_all_state, LoadOutcome,
 };
 use super::erase::launch_erase_operations;
-use super::pdf_ui::show_pdf_generation_dialog;
+use super::pdf_ui::{show_pdf_generation_dialog, update_pdf_button_state};
 use super::settings_ui::show_settings_dialog;
 use super::testdisk_ui::{show_testdisk_dialog, update_testdisk_button_state, TestDiskController};
 use super::types::{CondemnContext, DiskWidget, JobRecord, JobState};
@@ -59,6 +59,13 @@ impl SecMetApp {
             build_ui(app);
         });
         app.connect_shutdown(|_| {
+            // Fermeture voulue, hors lot : les résultats affichés partent
+            // avec la fenêtre, leur progression aussi (seul un plantage ou
+            // une coupure la laisse, pour la reprise au démarrage suivant).
+            // Dans un lot, elle reste tant que l'entrée n'est pas conclue.
+            if crate::lot::active_dir().is_none() {
+                certificate::discard_progress();
+            }
             crate::helper_client::shutdown_app_session();
         });
 
@@ -798,6 +805,29 @@ pub(super) fn build_ui(app: &Application) {
     // Clé de signature perdue (ou absente sur la clé USB) : décision de
     // l'opérateur, jamais de recréation silencieuse.
     super::signing_key_ui::check_at_startup(&window);
+
+    // Session interrompue par un plantage ou une coupure, hors lot : ses
+    // disques terminés reviennent et leur certificat peut être généré
+    // (dans un lot, la reprise se fait à l'ouverture du lot).
+    if !super::lot_ui::enabled() {
+        if let Some(count) = certificate::restore_interrupted_session() {
+            update_pdf_button_state(&pdf_button);
+            show_error_dialog(
+                &window,
+                &tr("Session précédente retrouvée"),
+                &trf(
+                    "SecMet s'est arrêté pendant un effacement (plantage ou coupure). Les \
+                     résultats des disques déjà terminés ont été retrouvés ({disks}) : \
+                     « Générer le PDF » produit leurs certificats. Les disques qui n'avaient \
+                     pas fini sont à relancer.",
+                    &[(
+                        "disks",
+                        &crate::i18n::count_text(count, "{count} disque", "{count} disques"),
+                    )],
+                ),
+            );
+        }
+    }
 
     run_startup_authorization(
         &window,

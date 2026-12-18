@@ -540,6 +540,42 @@ fn startup_lot(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
                 block(text.clone());
                 notices.push(text);
             }
+            // Entrées restées « en cours » dont la session a laissé des
+            // disques terminés sur le disque : certifiés et rattachés avant
+            // que le reste ne passe « interrompu ».
+            let recovered =
+                recover_interrupted_entries(&mut lot, |dir, session, disks, operator| {
+                    certificate::render_pdf_bundle_in(
+                        dir,
+                        session,
+                        disks,
+                        operator,
+                        CertificatePdfMode::PerDisk,
+                    )
+                    .map(|exported| certificate_refs(&exported.signed, disks))
+                });
+            if recovered.certificates > 0 {
+                notices.push(trf(
+                    "Effacement interrompu (plantage ou coupure) : les disques déjà terminés \
+                     ont été retrouvés et enregistrés au lot ({certificates}). Les disques \
+                     qui n'avaient pas fini sont à relancer.",
+                    &[(
+                        "certificates",
+                        &count_text(
+                            recovered.certificates,
+                            "{count} certificat",
+                            "{count} certificats",
+                        ),
+                    )],
+                ));
+            }
+            for error in &recovered.errors {
+                notices.push(trf(
+                    "Résultats d'un effacement interrompu retrouvés mais non enregistrés au \
+                     lot : {error}",
+                    &[("error", error)],
+                ));
+            }
             let interrupted = match lot.mark_interrupted() {
                 Ok(ids) => ids.len(),
                 Err(e) => {
@@ -552,6 +588,110 @@ fn startup_lot(window: &ApplicationWindow, on_done: Box<dyn FnOnce()>) {
         }
         Ok(None) => show_open_dialog(window, on_done),
     }
+}
+
+/// Références de lot des certificats signés des disques `disks`.
+fn certificate_refs(
+    signed: &[secmet_attest::sign::SignedAttestation],
+    disks: &[String],
+) -> Vec<CertificateRef> {
+    signed
+        .iter()
+        .filter(|s| disks.contains(&s.payload.disk.name))
+        .filter_map(|s| {
+            Some(CertificateRef {
+                certificate_id: s.payload.certificate_id.clone(),
+                file: format!("{}.json", export::safe_filename(&s.payload.certificate_id)),
+                sha256: manifest::envelope_sha256(s).ok()?,
+            })
+        })
+        .collect()
+}
+
+/// Bilan de [`recover_interrupted_entries`].
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RecoveredEntries {
+    /// Certificats rattachés au lot.
+    certificates: usize,
+    /// Entrées retrouvées mais non conclues (texte pour l'opérateur).
+    errors: Vec<String>,
+}
+
+/// Au démarrage, avant `mark_interrupted` : chaque entrée restée « en
+/// cours » (SecMet planté ou poste coupé pendant un lancement) dont la
+/// session a laissé sa progression dans `sessions/` est conclue avec les
+/// certificats de ses disques déjà terminés (audit technique du
+/// 2026-12-15, point 2). `render` produit les certificats des disques
+/// nommés dans le dossier du lot et rend leurs références.
+///
+/// L'entrée est « terminée » si tous ses disques ont fini en succès,
+/// « en échec » sinon (un disque inachevé reste à relancer). Sans disque
+/// terminé, ou si la génération échoue, l'entrée est laissée « en cours » :
+/// `mark_interrupted` la passe « interrompue », comme avant.
+fn recover_interrupted_entries(
+    lot: &mut Lot,
+    render: impl Fn(
+        &std::path::Path,
+        &certificate::SessionReport,
+        &[String],
+        &str,
+    ) -> Result<Vec<CertificateRef>, String>,
+) -> RecoveredEntries {
+    let mut out = RecoveredEntries::default();
+    let pending: Vec<(u32, String, Vec<DiskIdentity>)> = lot
+        .state()
+        .entries
+        .iter()
+        .filter(|e| e.status == EntryStatus::InProgress)
+        .map(|e| (e.id, e.session_id.clone(), e.disks.clone()))
+        .collect();
+    let sessions = lot.sessions_dir();
+    let certificates = lot.certificates_dir();
+    let operator = lot.state().operator.clone();
+    for (entry, session_id, disks) in pending {
+        let Some(mut session) = certificate::interrupted_session_in(&sessions, &session_id) else {
+            continue;
+        };
+        // Les seuls disques de cette entrée : une relance dans la même
+        // session ne rattache pas une seconde fois ceux du lancement
+        // précédent, déjà au lot.
+        session.disks.retain(|rec| {
+            disks.iter().any(|d| {
+                d.name == rec.disk_name && (d.serial.is_empty() || d.serial == rec.serial_number)
+            })
+        });
+        if session.disks.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = session.disks.iter().map(|d| d.disk_name.clone()).collect();
+        let complete = names.len() == disks.len() && session.disks.iter().all(|d| d.is_success());
+        let status = if complete {
+            EntryStatus::Finished
+        } else {
+            EntryStatus::Failed
+        };
+        let refs = match render(&certificates, &session, &names, &operator) {
+            Ok(refs) if !refs.is_empty() => refs,
+            Ok(_) => {
+                out.errors
+                    .push(format!("session {session_id} : aucun certificat produit"));
+                continue;
+            }
+            Err(e) => {
+                out.errors.push(format!("session {session_id} : {e}"));
+                continue;
+            }
+        };
+        let count = refs.len();
+        match lot.finish_machine(entry, status, refs) {
+            Ok(()) => {
+                out.certificates += count;
+                certificate::discard_progress_in(&sessions, &session_id);
+            }
+            Err(e) => out.errors.push(format!("session {session_id} : {e}")),
+        }
+    }
+    out
 }
 
 /// Lot ouvert qui ne peut pas être repris (journal rompu ou modifié,
@@ -1003,18 +1143,7 @@ pub(super) fn register_end(window: &ApplicationWindow, status: &Label, launched:
             Err(mpsc::TryRecvError::Disconnected) => Err("génération interrompue".into()),
         };
         let refs: Vec<CertificateRef> = match &result {
-            Ok(exported) => exported
-                .signed
-                .iter()
-                .filter(|s| launched.contains(&s.payload.disk.name))
-                .filter_map(|s| {
-                    Some(CertificateRef {
-                        certificate_id: s.payload.certificate_id.clone(),
-                        file: format!("{}.json", export::safe_filename(&s.payload.certificate_id)),
-                        sha256: manifest::envelope_sha256(s).ok()?,
-                    })
-                })
-                .collect(),
+            Ok(exported) => certificate_refs(&exported.signed, &launched),
             Err(_) => Vec::new(),
         };
         let recorded = with_active(|lot| {
@@ -1027,16 +1156,21 @@ pub(super) fn register_end(window: &ApplicationWindow, status: &Label, launched:
                 .map(|()| lot.id().to_string())
         });
         match (result, recorded) {
-            (Ok(_), Some(Ok(id))) => status.set_text(&trf(
-                "Machine enregistrée au lot {id} ({certificates})",
-                &[
-                    ("id", &id),
-                    (
-                        "certificates",
-                        &count_text(refs.len(), "{count} certificat", "{count} certificats"),
-                    ),
-                ],
-            )),
+            (Ok(_), Some(Ok(id))) => {
+                // Certificats au lot, entrée conclue au journal : la
+                // progression de la session n'a plus rien à sauver.
+                certificate::discard_progress();
+                status.set_text(&trf(
+                    "Machine enregistrée au lot {id} ({certificates})",
+                    &[
+                        ("id", &id),
+                        (
+                            "certificates",
+                            &count_text(refs.len(), "{count} certificat", "{count} certificats"),
+                        ),
+                    ],
+                ))
+            }
             (_, Some(Err(e))) => {
                 // Entrée non conclue : le lot ne suit plus les effacements.
                 status.set_text("");
@@ -1666,6 +1800,175 @@ fn show_closed_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry_disk(name: &str, serial: &str) -> DiskIdentity {
+        DiskIdentity {
+            name: name.into(),
+            model: "Test".into(),
+            serial: serial.into(),
+            size_bytes: None,
+        }
+    }
+
+    fn session_record(
+        name: &str,
+        serial: &str,
+        done: bool,
+        ok: bool,
+    ) -> certificate::DiskOperationRecord {
+        let mut rec = certificate::tests::record(name, ok);
+        rec.serial_number = serial.into();
+        if !done {
+            rec.finished_at = None;
+        }
+        rec
+    }
+
+    fn fake_refs(
+        _dir: &std::path::Path,
+        session: &certificate::SessionReport,
+        names: &[String],
+        operator: &str,
+    ) -> Result<Vec<CertificateRef>, String> {
+        assert_eq!(operator, "Jean");
+        Ok(names
+            .iter()
+            .map(|n| CertificateRef {
+                certificate_id: format!("{}-{n}", session.certificate_id),
+                file: format!("{}-{n}.json", session.certificate_id),
+                sha256: "00".into(),
+            })
+            .collect())
+    }
+
+    /// Lot avec une entrée « en cours » sur trois disques, et la
+    /// progression de sa session : `done` disques terminés.
+    fn lot_with_interrupted_launch(
+        root: &std::path::Path,
+        records: Vec<certificate::DiskOperationRecord>,
+    ) -> (Lot, u32) {
+        let mut lot =
+            Lot::open(root, "Jean", "", "secmet test", crate::lot::LotScope::Disks).unwrap();
+        let entry = lot
+            .start_machine(
+                crate::lot::MachineIdentity::default(),
+                vec![
+                    entry_disk("sda", "A"),
+                    entry_disk("sdb", "B"),
+                    entry_disk("sdc", "C"),
+                ],
+                "SEC-TEST-0001",
+            )
+            .unwrap();
+        let session = certificate::tests::session_with(records);
+        certificate::save_progress_in(&lot.sessions_dir(), &session).unwrap();
+        (lot, entry)
+    }
+
+    #[test]
+    fn finished_disks_of_an_interrupted_launch_are_attached_to_the_lot() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Plantage pendant le troisième disque : deux terminés, un en cours.
+        let (mut lot, entry) = lot_with_interrupted_launch(
+            tmp.path(),
+            vec![
+                session_record("sda", "A", true, true),
+                session_record("sdb", "B", true, true),
+                session_record("sdc", "C", false, true),
+            ],
+        );
+        let out = recover_interrupted_entries(&mut lot, fake_refs);
+        assert_eq!(
+            out,
+            RecoveredEntries {
+                certificates: 2,
+                errors: vec![]
+            }
+        );
+        let e = &lot.state().entries[0];
+        assert_eq!(e.id, entry);
+        // Un disque n'a pas fini : l'entrée est en échec, avec ses deux
+        // certificats ; plus rien à passer « interrompu ».
+        assert_eq!(e.status, EntryStatus::Failed);
+        let ids: Vec<&str> = e
+            .certificates
+            .iter()
+            .map(|c| c.certificate_id.as_str())
+            .collect();
+        assert_eq!(ids, ["SEC-TEST-0001-sda", "SEC-TEST-0001-sdb"]);
+        assert!(lot.mark_interrupted().unwrap().is_empty());
+        // La progression est retirée : rien n'est rattaché deux fois.
+        assert!(
+            certificate::interrupted_session_in(&lot.sessions_dir(), "SEC-TEST-0001").is_none()
+        );
+        // Le journal relu donne le même état.
+        let again = Lot::load(lot.dir()).unwrap();
+        assert_eq!(again.state().entries[0].certificates.len(), 2);
+    }
+
+    #[test]
+    fn a_launch_cut_after_its_last_disk_is_finished() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut lot, _) = lot_with_interrupted_launch(
+            tmp.path(),
+            vec![
+                session_record("sda", "A", true, true),
+                session_record("sdb", "B", true, true),
+                session_record("sdc", "C", true, true),
+            ],
+        );
+        let out = recover_interrupted_entries(&mut lot, fake_refs);
+        assert_eq!(out.certificates, 3);
+        assert_eq!(lot.state().entries[0].status, EntryStatus::Finished);
+    }
+
+    #[test]
+    fn nothing_finished_or_a_failed_rendering_leaves_the_entry_interrupted() {
+        // Aucun disque terminé : rien à rattacher.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut lot, _) =
+            lot_with_interrupted_launch(tmp.path(), vec![session_record("sda", "A", false, true)]);
+        assert_eq!(
+            recover_interrupted_entries(&mut lot, fake_refs),
+            RecoveredEntries::default()
+        );
+        assert_eq!(lot.mark_interrupted().unwrap().len(), 1);
+
+        // Génération impossible (clé de signature absente, par exemple) :
+        // l'erreur est rapportée, l'entrée passe « interrompue », la
+        // progression reste sur le disque.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut lot, _) =
+            lot_with_interrupted_launch(tmp.path(), vec![session_record("sda", "A", true, true)]);
+        let out = recover_interrupted_entries(&mut lot, |_, _, _, _| Err("clé absente".into()));
+        assert_eq!(out.certificates, 0);
+        assert_eq!(out.errors, ["session SEC-TEST-0001 : clé absente"]);
+        assert_eq!(lot.mark_interrupted().unwrap().len(), 1);
+        assert!(
+            certificate::interrupted_session_in(&lot.sessions_dir(), "SEC-TEST-0001").is_some()
+        );
+    }
+
+    #[test]
+    fn only_the_disks_of_the_entry_are_attached() {
+        // Relance dans la même session : la progression porte aussi le
+        // disque d'un lancement précédent (sdz), et un autre disque passé
+        // sous le nom d'un disque de l'entrée (sdb, autre série).
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut lot, _) = lot_with_interrupted_launch(
+            tmp.path(),
+            vec![
+                session_record("sdz", "Z", true, true),
+                session_record("sda", "A", true, false),
+                session_record("sdb", "AUTRE", true, true),
+            ],
+        );
+        let out = recover_interrupted_entries(&mut lot, fake_refs);
+        assert_eq!(out.certificates, 1);
+        let e = &lot.state().entries[0];
+        assert_eq!(e.status, EntryStatus::Failed);
+        assert_eq!(e.certificates[0].certificate_id, "SEC-TEST-0001-sda");
+    }
 
     #[test]
     fn a_regenerated_certificate_must_describe_a_disk_of_the_entry() {

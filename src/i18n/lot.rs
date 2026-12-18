@@ -346,4 +346,14 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Unreadable signing public key.",
         "Öffentlicher Signaturschlüssel unlesbar.",
     ),
+    (
+        "Effacement interrompu (plantage ou coupure) : les disques déjà terminés ont été retrouvés et enregistrés au lot ({certificates}). Les disques qui n'avaient pas fini sont à relancer.",
+        "Erasure interrupted (crash or power loss): the disks already finished were recovered and recorded in the batch ({certificates}). The disks that had not finished must be relaunched.",
+        "Löschung unterbrochen (Absturz oder Stromausfall): Die bereits fertigen Datenträger wurden wiederhergestellt und in der Charge erfasst ({certificates}). Die nicht fertigen Datenträger müssen neu gestartet werden.",
+    ),
+    (
+        "Résultats d'un effacement interrompu retrouvés mais non enregistrés au lot : {error}",
+        "Results of an interrupted erasure recovered but not recorded in the batch: {error}",
+        "Ergebnisse einer unterbrochenen Löschung wiederhergestellt, aber nicht in der Charge erfasst: {error}",
+    ),
 ];

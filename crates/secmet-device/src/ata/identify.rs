@@ -76,6 +76,11 @@ pub struct IdentifyDevice {
     pub hpa_supported: bool,
     /// Mot 83 bit 11 : Device Configuration Overlay feature set supporté.
     pub dco_supported: bool,
+    /// Mot 119 bit 8 (mots 119-120 valides : mot 86 bit 15, mot 119 bit 14
+    /// posé et bit 15 effacé) : Accessible Max Address Configuration
+    /// feature set supporté (ACS-3 §4.5). Il remplace le HPA sur les
+    /// disques récents.
+    pub amac_supported: bool,
     /// Mot 169 bit 0 : DATA SET MANAGEMENT (TRIM) supporté.
     pub trim_supported: bool,
     /// Mot 82 bit 0 / mot 85 bit 0.
@@ -197,6 +202,7 @@ pub fn decode(data: &[u8]) -> Result<IdentifyDevice, DecodeError> {
         lba48,
         hpa_supported: bit(82, 10),
         dco_supported: bit(83, 11),
+        amac_supported: bit(86, 15) && word(119) & 0xc000 == 0x4000 && bit(119, 8),
         trim_supported: bit(169, 0),
         smart_supported: bit(82, 0),
         smart_enabled: bit(85, 0),
@@ -303,6 +309,22 @@ pub(crate) mod tests {
         assert!(!id.sanitize.overwrite);
         assert!(id.security.supported && id.security.frozen && id.security.enhanced_erase);
         assert!(!id.security.enabled && !id.security.locked);
+    }
+
+    #[test]
+    fn accessible_max_address_needs_valid_words_119_and_120() {
+        let amac = |w86: u16, w119: u16| {
+            decode(&ssd().set(86, w86).set(119, w119).signed())
+                .expect("valide")
+                .amac_supported
+        };
+        assert!(amac(0x8000, 0x4100));
+        // Mot 86 bit 15 absent, mot 119 non valide (bit 14 effacé, FFFFh),
+        // bit 8 effacé : non supporté.
+        assert!(!amac(0x0000, 0x4100));
+        assert!(!amac(0x8000, 0x0100));
+        assert!(!amac(0x8000, 0xffff));
+        assert!(!amac(0x8000, 0x401e));
     }
 
     #[test]

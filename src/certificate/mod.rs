@@ -157,7 +157,7 @@ pub struct DiskOperationRecord {
     /// 3… à chaque relance) : chaque passage a son propre certificat.
     #[serde(default, skip_serializing_if = "is_first_attempt")]
     pub attempt: u32,
-    /// Le disque a refusé la mesure de ses zones cachées (HPA/DCO) :
+    /// Le disque a refusé la mesure de ses zones cachées (HPA/DCO/AMA) :
     /// réserve sur le certificat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden_area_unchecked: bool,
@@ -287,9 +287,137 @@ fn now_stamp() -> String {
 }
 
 pub fn clear_session() {
+    discard_progress();
     if let Ok(mut guard) = session_mutex().lock() {
         *guard = None;
     }
+}
+
+// ── Progression écrite sur le disque ────────────────────────────────────────
+//
+// La session ne vivait qu'en mémoire jusqu'à la fin du dernier disque d'un
+// lancement : un plantage ou une coupure pendant le sixième disque faisait
+// perdre les cinq résultats déjà obtenus (audit technique du 2026-12-15,
+// point 2). Elle est désormais écrite (fsync) à la fin de chaque disque,
+// dans le dossier des sessions, et relue au démarrage suivant :
+// - hors lot, les disques terminés reviennent dans la session et le
+//   certificat peut être généré ;
+// - dans un lot, l'entrée restée « en cours » est conclue avec leurs
+//   certificats (`ui::lot_ui`).
+// Le fichier disparaît quand les résultats sont à l'abri (entrée du lot
+// conclue) ou abandonnés par l'opérateur (Rafraîchir, nouvelle session,
+// fermeture de SecMet).
+
+const PROGRESS_PREFIX: &str = "session_progress_";
+
+/// Dossier des sessions : celui du lot actif, sinon les journaux du poste.
+/// Sans création (les tests et l'abandon ne doivent rien créer).
+fn sessions_dir() -> PathBuf {
+    crate::lot::active_dir()
+        .map(|d| d.join(crate::lot::SESSIONS_DIR))
+        .unwrap_or_else(crate::paths::logs_dir)
+}
+
+fn progress_path_in(dir: &Path, session_id: &str) -> PathBuf {
+    dir.join(format!(
+        "{PROGRESS_PREFIX}{}.json",
+        secmet_attest::export::safe_filename(session_id)
+    ))
+}
+
+/// Écrit la session en cours sur le disque (fichier complet ou absent,
+/// `fsync` du fichier et du dossier). À appeler à la fin de chaque disque.
+pub fn save_progress() -> Result<(), String> {
+    match current_session() {
+        Some(session) => save_progress_in(&sessions_dir(), &session),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn save_progress_in(dir: &Path, session: &SessionReport) -> Result<(), String> {
+    create_private_dir(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    let json = serde_json::to_vec_pretty(session).map_err(|e| e.to_string())?;
+    crate::lot::write_atomic_sync(&progress_path_in(dir, &session.certificate_id), &json)
+}
+
+/// Retire la progression de la session en cours : ses résultats sont à
+/// l'abri (lot) ou abandonnés par l'opérateur.
+pub fn discard_progress() {
+    if let Some(session) = current_session() {
+        discard_progress_in(&sessions_dir(), &session.certificate_id);
+    }
+}
+
+pub(crate) fn discard_progress_in(dir: &Path, session_id: &str) {
+    let _ = fs::remove_file(progress_path_in(dir, session_id));
+}
+
+/// Progression laissée dans `dir` par la session `session_id` (plantage,
+/// coupure), réduite à ses disques terminés ; `None` s'il n'y en a aucun
+/// ou si le fichier ne se lit pas comme la session demandée.
+pub(crate) fn interrupted_session_in(dir: &Path, session_id: &str) -> Option<SessionReport> {
+    let text = fs::read_to_string(progress_path_in(dir, session_id)).ok()?;
+    let mut session: SessionReport = serde_json::from_str(&text).ok()?;
+    if session.certificate_id != session_id {
+        return None;
+    }
+    session.disks.retain(DiskOperationRecord::is_finished);
+    (!session.disks.is_empty()).then_some(session)
+}
+
+/// Au démarrage, hors lot : reprend la session la plus récente restée sur
+/// le disque avec des disques terminés. Elle redevient la session en cours
+/// (certificat générable) ; les progressions plus anciennes ou vides sont
+/// retirées. Retourne le nombre de disques retrouvés.
+pub fn restore_interrupted_session() -> Option<usize> {
+    let session = take_interrupted_session_from(&crate::paths::logs_dir())?;
+    let count = session.disks.len();
+    if let Ok(mut guard) = session_mutex().lock() {
+        *guard = Some(session);
+    }
+    Some(count)
+}
+
+/// Session à reprendre dans `dir` (voir [`restore_interrupted_session`]),
+/// sans toucher à la session en mémoire.
+pub(crate) fn take_interrupted_session_from(dir: &Path) -> Option<SessionReport> {
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(PROGRESS_PREFIX) && name.ends_with(".json")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    found.sort();
+    let mut restored = None;
+    while let Some((_, path)) = found.pop() {
+        let session = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<SessionReport>(&text).ok())
+            .map(|mut s| {
+                s.disks.retain(DiskOperationRecord::is_finished);
+                s
+            })
+            .filter(|s| !s.disks.is_empty() && progress_path_in(dir, &s.certificate_id) == path);
+        match session {
+            Some(session) if restored.is_none() => restored = Some(session),
+            // Plus ancienne, vide ou illisible : rien à en tirer.
+            _ => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+    let mut session = restored?;
+    if session.session_finished_at.is_none() {
+        session.session_finished_at = Some(now_stamp());
+    }
+    // Réécrite sans les disques inachevés : un second plantage avant le
+    // certificat retrouve le même état.
+    let _ = save_progress_in(dir, &session);
+    Some(session)
 }
 
 /// Réinitialise les enregistrements pour un nouvel essai sur les disques indiqués.
@@ -438,6 +566,8 @@ pub fn begin_session_from_disks(disks: &[Disk]) {
         session_log_path: None,
         disks: disks.iter().map(record_from_disk).collect(),
     };
+    // Une session précédente est remplacée : sa progression part avec elle.
+    discard_progress();
     if let Ok(mut guard) = session_mutex().lock() {
         *guard = Some(report);
     }
@@ -598,7 +728,7 @@ pub fn finalize_session() -> Option<PathBuf> {
                 crate::clock::now().format("%Y%m%d_%H%M%S")
             ));
             if let Ok(json) = serde_json::to_string_pretty(session) {
-                if write_private(&path, json.as_bytes()).is_ok() {
+                if crate::lot::write_atomic_sync(&path, json.as_bytes()).is_ok() {
                     session.session_log_path = Some(path.display().to_string());
                     path_out = Some(path);
                 }
@@ -857,10 +987,79 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn progress_survives_a_crash_and_keeps_only_finished_disks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("sessions");
+        // Lancement de trois disques, coupé pendant le troisième.
+        let mut running = record("sdc", true);
+        running.finished_at = None;
+        let mut session = session_with(vec![record("sda", true), record("sdb", false), running]);
+        session.session_finished_at = None;
+        save_progress_in(&dir, &session).unwrap();
+        // Fichier privé, sans reste de fichier temporaire.
+        let names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["session_progress_SEC-TEST-0001.json"]);
+
+        let back = interrupted_session_in(&dir, "SEC-TEST-0001").unwrap();
+        let disks: Vec<&str> = back.disks.iter().map(|d| d.disk_name.as_str()).collect();
+        assert_eq!(disks, ["sda", "sdb"]);
+        assert!(back.disks[0].is_success() && !back.disks[1].is_success());
+        // Une autre session ne lit pas celle-ci.
+        assert!(interrupted_session_in(&dir, "SEC-AUTRE").is_none());
+
+        // Reprise hors lot : même contenu, session close, fichier réécrit
+        // sans le disque inachevé.
+        let restored = take_interrupted_session_from(&dir).unwrap();
+        assert_eq!(restored.disks.len(), 2);
+        assert!(restored.session_finished_at.is_some());
+        let text = fs::read_to_string(progress_path_in(&dir, "SEC-TEST-0001")).unwrap();
+        assert!(!text.contains("sdc"));
+
+        // Abandon : plus rien à reprendre.
+        discard_progress_in(&dir, "SEC-TEST-0001");
+        assert!(take_interrupted_session_from(&dir).is_none());
+        assert!(interrupted_session_in(&dir, "SEC-TEST-0001").is_none());
+    }
+
+    #[test]
+    fn a_progress_without_finished_disk_or_unreadable_is_dropped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut running = record("sda", true);
+        running.finished_at = None;
+        save_progress_in(dir, &session_with(vec![running])).unwrap();
+        fs::write(dir.join("session_progress_SEC-CASSE.json"), b"{ tronqu").unwrap();
+        // Fichier renommé à la main : son contenu ne nomme pas cette session.
+        let mut other = session_with(vec![record("sdb", true)]);
+        other.certificate_id = "SEC-AILLEURS".into();
+        fs::write(
+            dir.join("session_progress_SEC-FAUX.json"),
+            serde_json::to_vec(&other).unwrap(),
+        )
+        .unwrap();
+        fs::write(dir.join("journal.log"), b"x").unwrap();
+        assert!(take_interrupted_session_from(dir).is_none());
+        // Les progressions inutilisables sont retirées, rien d'autre.
+        let mut left: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["journal.log"]);
+        // Dossier absent : rien à reprendre, pas d'erreur.
+        assert!(take_interrupted_session_from(&dir.join("absent")).is_none());
+    }
+
+    #[test]
     fn an_unchecked_hidden_area_is_a_reserve_on_the_certificate() {
         let mut rec = record("sda", true);
         let session = session_with(vec![rec.clone()]);
-        let reserve = "zones cachées du disque (HPA/DCO) non contrôlées";
+        let reserve = "zones cachées du disque (HPA/DCO/AMA) non contrôlées";
         let a = super::pdf::attestation_from_record(&session, &rec, "Op", "2026-01-01", Lang::Fr);
         assert!(!a.erasure.caveats.iter().any(|c| c.contains(reserve)));
         rec.hidden_area_unchecked = true;

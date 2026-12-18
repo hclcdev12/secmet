@@ -220,6 +220,19 @@ check "clé créée sous l'uid 1000 (setpriv)" grep -qx "setpriv --reuid=1000 --
 check "setpriv avant keygen" eval '[ "$(grep -n "" "$C/calls" | grep -m1 setpriv | cut -d: -f1)" -lt "$(grep -n "" "$C/calls" | grep -m1 "secmet-release keygen" | cut -d: -f1)" ]'
 check "clé créée : journalisée" logged "clé de signature des certificats créée"
 
+# config remplacé hors de la clé par un lien vers un dossier du système :
+# rien n'est changé derrière le lien, aucune clé n'y est créée (audit de
+# sécurité du 2026-12-15, point 6).
+rm -rf "$DATA/config"
+mkdir -m 755 "$T/victime"
+ln -s "$T/victime" "$DATA/config"
+run config-lien fstab "rapport.pdf" 1000
+check "config en lien : droits de la cible inchangés" eval '[ "$(stat -c %a "$T/victime")" = 755 ]'
+check "config en lien : aucune clé créée derrière le lien" eval '[ -z "$(ls -A "$T/victime")" ]'
+check "config en lien : keygen jamais lancé" eval '! grep -q "secmet-release keygen" "$C/calls"'
+check "config en lien : journalisé" logged "config n'est pas un vrai dossier"
+rm -f "$DATA/config"
+
 if [ "$failures" -ne 0 ]; then
     echo "first-boot : $failures échec(s)"
     exit 1

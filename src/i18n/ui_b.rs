@@ -258,9 +258,9 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
     ),
     // ── verify.rs ──
     (
-        "Vérification : OK — {checked} blocs relus, {anomalies} anomalie, aucune signature résiduelle",
-        "Verification: OK — {checked} blocks re-read, {anomalies} anomaly, no residual signature",
-        "Prüfung: OK — {checked} Blöcke erneut gelesen, {anomalies} Anomalie, keine Restsignatur",
+        "Vérification : OK — {anomalies} anomalie, aucune signature résiduelle",
+        "Verification: OK — {anomalies} anomaly, no residual signature",
+        "Prüfung: OK — {anomalies} Anomalie, keine Restsignatur",
     ),
     (
         "Vérification : OK (validée par le composant système)",
@@ -416,14 +416,14 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "⚠ Systemdatenträger nicht erkannt: Das Wurzeldateisystem konnte keinem lokalen Datenträger zugeordnet werden (Live-Medium oder ZFS). Der Systemdatenträger ist nur durch die exklusive Sperre des Kernels geschützt: Prüfen Sie die Auswahl, bevor Sie ein Löschen starten.",
     ),
     (
-        " — zone cachée (HPA/DCO) hors d'atteinte : effacement non certifiable",
-        " — hidden area (HPA/DCO) out of reach: erasure cannot be certified",
-        " — verborgener Bereich (HPA/DCO) nicht erreichbar: Löschung nicht zertifizierbar",
+        " — zone cachée (HPA/DCO/AMA) hors d'atteinte : effacement non certifiable",
+        " — hidden area (HPA/DCO/AMA) out of reach: erasure cannot be certified",
+        " — verborgener Bereich (HPA/DCO/AMA) nicht erreichbar: Löschung nicht zertifizierbar",
     ),
     (
-        " — zones cachées (HPA/DCO) non contrôlées : le disque refuse leur mesure",
-        " — hidden areas (HPA/DCO) not checked: the disk refuses to report them",
-        " — verborgene Bereiche (HPA/DCO) nicht geprüft: der Datenträger verweigert ihre Messung",
+        " — zones cachées (HPA/DCO/AMA) non contrôlées : le disque refuse leur mesure",
+        " — hidden areas (HPA/DCO/AMA) not checked: the disk refuses to report them",
+        " — verborgene Bereiche (HPA/DCO/AMA) nicht geprüft: der Datenträger verweigert ihre Messung",
     ),
     (
         " — autres espaces de noms du contrôleur non couverts",
@@ -493,5 +493,26 @@ pub(super) const TABLE: &[(&str, &str, &str)] = &[
         "Authentification administrateur en cours : patientez avant de relancer cette action.",
         "Administrator authentication in progress: wait before retrying this action.",
         "Administratorauthentifizierung läuft: warten Sie, bevor Sie diese Aktion erneut ausführen.",
+    ),
+    // ── Progression de session (reprise après plantage ou coupure) ──
+    (
+        "Résultats non enregistrés sur le disque",
+        "Results not saved to disk",
+        "Ergebnisse nicht auf den Datenträger geschrieben",
+    ),
+    (
+        "Les résultats de cet effacement n'ont pas pu être écrits sur le disque ({error}). Ils restent affichés : ne fermez pas SecMet avant d'avoir généré les certificats.",
+        "The results of this erasure could not be written to disk ({error}). They are still displayed: do not close SecMet before generating the certificates.",
+        "Die Ergebnisse dieser Löschung konnten nicht auf den Datenträger geschrieben werden ({error}). Sie bleiben angezeigt: Schließen Sie SecMet nicht, bevor die Zertifikate erzeugt sind.",
+    ),
+    (
+        "Session précédente retrouvée",
+        "Previous session recovered",
+        "Vorherige Sitzung wiederhergestellt",
+    ),
+    (
+        "SecMet s'est arrêté pendant un effacement (plantage ou coupure). Les résultats des disques déjà terminés ont été retrouvés ({disks}) : « Générer le PDF » produit leurs certificats. Les disques qui n'avaient pas fini sont à relancer.",
+        "SecMet stopped during an erasure (crash or power loss). The results of the disks already finished were recovered ({disks}): “Generate PDF” produces their certificates. The disks that had not finished must be relaunched.",
+        "SecMet wurde während einer Löschung beendet (Absturz oder Stromausfall). Die Ergebnisse der bereits fertigen Datenträger wurden wiederhergestellt ({disks}): „PDF erzeugen“ erstellt ihre Zertifikate. Die nicht fertigen Datenträger müssen neu gestartet werden.",
     ),
 ];

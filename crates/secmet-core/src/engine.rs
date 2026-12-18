@@ -225,16 +225,19 @@ pub enum PlanNote {
     /// ne porte que sur celui ouvert (Format NVM sans FNA bit 1, écriture
     /// hôte) : les autres namespaces restent à traiter.
     NvmeOtherNamespacesUntouched,
-    /// Une zone cachée ATA (HPA, ou DCO) subsiste : aucune étape ne
-    /// l'atteint avec certitude, l'effacement ne peut être certifié
-    /// (verdict « zone cachée non effacée »).
+    /// Une zone cachée ATA (HPA, DCO ou Accessible Max Address) subsiste :
+    /// aucune étape ne l'atteint avec certitude, l'effacement ne peut être
+    /// certifié (verdict « zone cachée non effacée »).
     HiddenAreaRemains,
-    /// La zone cachée comprend un DCO, que SecMet ne retire pas (la clé non
-    /// plus) : pas de voie logicielle, destruction requise. Sans cette note,
-    /// la zone est une HPA seule : à relancer après l'avoir retirée.
+    /// La zone cachée comprend un DCO ou une réduction Accessible Max
+    /// Address, que SecMet ne retire pas (la clé non plus) : pas de voie
+    /// logicielle, destruction requise. Sans cette note, la zone est une
+    /// HPA seule : à relancer après l'avoir retirée. Le code de la note
+    /// garde son nom d'origine (lu par l'interface).
     HiddenAreaDco,
-    /// Le disque annonce HPA ou DCO mais a refusé leur mesure : réserve sur
-    /// le certificat (zones cachées non contrôlées).
+    /// Le disque annonce HPA, DCO ou Accessible Max Address mais a refusé
+    /// leur mesure : réserve sur le certificat (zones cachées non
+    /// contrôlées).
     HiddenAreaUnchecked,
 }
 
@@ -477,7 +480,7 @@ pub fn decide(
         if hidden.present() {
             notes.push(PlanNote::HiddenAreaRemains);
         }
-        if hidden.dco_sectors() > 0 {
+        if hidden.unremovable_sectors() > 0 {
             notes.push(PlanNote::HiddenAreaDco);
         }
         if hidden.unchecked() {
@@ -834,6 +837,7 @@ mod tests {
             native_sectors: Some(1200),
             factory_sectors: Some(1500),
             probe_refused: false,
+            accessible_max: false,
         };
         assert_eq!((area.hpa_sectors(), area.dco_sectors()), (200, 300));
         assert!(area.present());
@@ -880,11 +884,51 @@ mod tests {
         );
         assert!(p.notes.contains(&PlanNote::HiddenAreaRemains));
         assert!(!p.notes.contains(&PlanNote::HiddenAreaDco));
+        // Capacité réduite par Accessible Max Address (disque ACS-3 sans
+        // HPA ni DCO) : zone présente, que SecMet ne retire pas.
+        let ama = HiddenArea {
+            visible_sectors: 1000,
+            native_sectors: Some(1200),
+            accessible_max: true,
+            ..HiddenArea::default()
+        };
+        assert_eq!(
+            (ama.hpa_sectors(), ama.ama_sectors(), ama.dco_sectors()),
+            (0, 200, 0)
+        );
+        assert!(ama.present() && !ama.unchecked());
+        if let Some(ata) = target.ata.as_mut() {
+            ata.hidden = ama;
+        }
+        let p = ready(
+            decide(
+                &target,
+                &Policy::nist_800_88_rev1(),
+                &Preferences::default(),
+            )
+            .unwrap(),
+        );
+        assert!(p.notes.contains(&PlanNote::HiddenAreaRemains));
+        assert!(p.notes.contains(&PlanNote::HiddenAreaDco));
+        // Disque AMA à pleine capacité : rien à signaler.
+        if let Some(ata) = target.ata.as_mut() {
+            ata.hidden.native_sectors = Some(1000);
+        }
+        let p = ready(
+            decide(
+                &target,
+                &Policy::nist_800_88_rev1(),
+                &Preferences::default(),
+            )
+            .unwrap(),
+        );
+        assert!(p.notes.is_empty());
         // Mesure refusée : réserve, pas de zone présumée.
         if let Some(ata) = target.ata.as_mut() {
             ata.hidden = HiddenArea {
                 visible_sectors: 1000,
                 probe_refused: true,
+                accessible_max: false,
                 ..HiddenArea::default()
             };
         }

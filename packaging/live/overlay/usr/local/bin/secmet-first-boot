@@ -31,7 +31,16 @@ KEY="$DATA/config/attestation-key.hex"
 if mountpoint -q "$DATA" && [ ! -f "$KEY" ] && command -v secmet-release >/dev/null 2>&1; then
     # config/ est créé par root dans la racine de la partition (root 0755),
     # puis donné à l'opérateur ; -h : jamais à travers un lien.
-    mkdir -p "$DATA/config"
+    mkdir -p "$DATA/config" 2>/dev/null
+fi
+# config doit être un vrai dossier : `chmod` suit les liens (il n'a pas de
+# -h), et un lien posé hors de la clé vers un dossier du système l'aurait
+# fait passer en 0700 (audit de sécurité du 2026-12-15, point 6). La racine
+# de la partition est à root : personne ne remplace config entre ce contrôle
+# et la suite.
+if [ -L "$DATA/config" ] || { [ -e "$DATA/config" ] && [ ! -d "$DATA/config" ]; }; then
+    logger -t secmet-first-boot "config n'est pas un vrai dossier (lien ou fichier) : clé de signature non créée, à corriger sur la partition de données"
+elif mountpoint -q "$DATA" && [ ! -f "$KEY" ] && command -v secmet-release >/dev/null 2>&1; then
     chown -h 1000:1000 "$DATA/config"
     chmod 700 "$DATA/config"
     # Même format que la clé créée par l'application au premier certificat

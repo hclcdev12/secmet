@@ -151,11 +151,27 @@ pub fn export_signed_lot(
     })
 }
 
+/// Écrit `bytes` dans `path` : fichier temporaire, `fsync`, renommage,
+/// puis `fsync` du dossier (Unix). Après une coupure de courant, le fichier
+/// est soit absent, soit complet : le journal d'un lot, lui-même
+/// synchronisé, ne référence jamais un certificat vide (audit technique du
+/// 2026-12-15, point 4).
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
     let tmp = path.with_extension("tmp");
-    fs::write(&tmp, bytes)
-        .and_then(|()| fs::rename(&tmp, path))
-        .map_err(|e| AttestError::io(path.display().to_string(), e))
+    let write = || -> std::io::Result<()> {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)?;
+        #[cfg(unix)]
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            fs::File::open(dir)?.sync_all()?;
+        }
+        Ok(())
+    };
+    write().map_err(|e| AttestError::io(path.display().to_string(), e))
 }
 
 /// Relit un JSON signé (une enveloppe ou un tableau) et vérifie chaque entrée.

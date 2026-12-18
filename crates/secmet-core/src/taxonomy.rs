@@ -217,27 +217,55 @@ pub struct NvmeCaps {
     pub read_only: bool,
 }
 
-/// Zones cachées d'un disque ATA, en secteurs : Host Protected Area (HPA)
-/// et Device Configuration Overlay (DCO). Ni une écriture hôte ni, selon
-/// le fabricant, une commande firmware ne les atteint.
+/// Zones cachées d'un disque ATA, en secteurs : Host Protected Area (HPA),
+/// Device Configuration Overlay (DCO) et Accessible Max Address (AMA,
+/// ACS-3). Ni une écriture hôte ni, selon le fabricant, une commande
+/// firmware ne les atteint.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct HiddenArea {
     /// Capacité vue par l'hôte (IDENTIFY).
     pub visible_sectors: u64,
-    /// Capacité native (READ NATIVE MAX ADDRESS + 1), si lue.
+    /// Capacité native (READ NATIVE MAX ADDRESS + 1, ou GET NATIVE MAX
+    /// ADDRESS EXT + 1 si `accessible_max`), si lue.
     pub native_sectors: Option<u64>,
     /// Capacité d'usine (DEVICE CONFIGURATION IDENTIFY), si lue.
     pub factory_sectors: Option<u64>,
-    /// Le disque annonce HPA ou DCO mais a refusé leur mesure : une zone
-    /// cachée peut exister sans qu'on le sache.
+    /// Le disque annonce HPA, DCO ou AMA mais a refusé leur mesure : une
+    /// zone cachée peut exister sans qu'on le sache.
     pub probe_refused: bool,
+    /// La capacité native vient d'Accessible Max Address Configuration :
+    /// l'écart avec la capacité visible n'est pas un HPA, le noyau ne sait
+    /// pas le lever (`libata.ignore_hpa` ne vaut que pour le HPA).
+    pub accessible_max: bool,
 }
 
 impl HiddenArea {
-    /// Secteurs masqués par un HPA.
-    pub fn hpa_sectors(&self) -> u64 {
+    fn below_native(&self) -> u64 {
         self.native_sectors
             .map_or(0, |n| n.saturating_sub(self.visible_sectors))
+    }
+
+    /// Secteurs masqués par un HPA.
+    pub fn hpa_sectors(&self) -> u64 {
+        if self.accessible_max {
+            0
+        } else {
+            self.below_native()
+        }
+    }
+
+    /// Secteurs masqués par une réduction Accessible Max Address.
+    pub fn ama_sectors(&self) -> u64 {
+        if self.accessible_max {
+            self.below_native()
+        } else {
+            0
+        }
+    }
+
+    /// Secteurs d'une zone que SecMet ne retire pas (DCO, AMA).
+    pub fn unremovable_sectors(&self) -> u64 {
+        self.dco_sectors().saturating_add(self.ama_sectors())
     }
 
     /// Secteurs masqués par un DCO (au-delà de la capacité native).
@@ -248,7 +276,7 @@ impl HiddenArea {
 
     /// Une zone cachée subsiste.
     pub fn present(&self) -> bool {
-        self.hpa_sectors() > 0 || self.dco_sectors() > 0
+        self.below_native() > 0 || self.dco_sectors() > 0
     }
 
     /// Les zones cachées n'ont pas pu être contrôlées.
@@ -288,7 +316,7 @@ pub struct AtaCaps {
     pub security_erase_minutes: Option<u32>,
     /// Estimation pour l'enhanced erase, en minutes.
     pub enhanced_erase_minutes: Option<u32>,
-    /// Zones cachées (HPA, DCO).
+    /// Zones cachées (HPA, DCO, AMA).
     pub hidden: HiddenArea,
 }
 

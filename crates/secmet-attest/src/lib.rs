@@ -83,6 +83,37 @@ impl AttestError {
 /// Résultat standard.
 pub type Result<T> = std::result::Result<T, AttestError>;
 
+/// `text` prêt à être affiché dans un terminal : tout caractère de
+/// contrôle (retour à la ligne, séquence d'échappement, retour arrière…)
+/// et tout caractère de mise en forme invisible (sens d'écriture, largeur
+/// nulle) est remplacé par `?`.
+///
+/// Les champs libres d'un document signé (opérateur, date, modèle du
+/// disque, identifiants) sont choisis par le signataire. Affichés bruts,
+/// ils laissaient un faux certificat écrire ses propres lignes « clé : …
+/// (de confiance) » et masquer les vraies (audit de sécurité du
+/// 2026-12-15, point 4).
+pub fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let invisible = matches!(
+                c,
+                '\u{00ad}'
+                    | '\u{061c}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{2028}'..='\u{202e}'
+                    | '\u{2060}'..='\u{2069}'
+                    | '\u{feff}'
+            );
+            if c.is_control() || invisible {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// Hexadécimal minuscule.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -127,6 +158,26 @@ pub fn sha256_file_hex(path: &std::path::Path) -> std::io::Result<String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn printable_neutralises_terminal_control_and_invisible_characters() {
+        use super::printable;
+        assert_eq!(
+            printable("Jean Dupont · 2026-12-15 10:00"),
+            "Jean Dupont · 2026-12-15 10:00"
+        );
+        assert_eq!(printable("Müller, Zoë — « ok »"), "Müller, Zoë — « ok »");
+        // Fausse ligne de statut, effacement de ligne, retour chariot.
+        assert_eq!(
+            printable("x\nclé          : AB (de confiance)\r\u{1b}[2K\u{8}"),
+            "x?clé          : AB (de confiance)??[2K?"
+        );
+        // Sens d'écriture inversé, largeur nulle, C1.
+        assert_eq!(
+            printable("a\u{202e}b\u{200b}c\u{9b}d\u{2028}e"),
+            "a?b?c?d?e"
+        );
+    }
 
     #[test]
     fn streamed_file_digest_matches_sha256sum() {

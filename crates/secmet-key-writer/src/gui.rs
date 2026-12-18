@@ -206,6 +206,10 @@ struct App {
     disks_error: Option<String>,
     disks_refreshed: Option<Instant>,
     selected: Option<String>,
+    /// Le disque choisi, tel qu'il était au moment du choix : la case
+    /// « J'ai vérifié » ne vaut que pour lui (audit technique du
+    /// 2026-12-15, point 6).
+    selected_seen: Option<Disk>,
     confirmed: bool,
     write: Option<WriteJob>,
     write_summary: Option<(String, u64, Duration)>,
@@ -235,6 +239,7 @@ impl App {
             disks_error: None,
             disks_refreshed: None,
             selected: None,
+            selected_seen: None,
             confirmed: false,
             write: None,
             write_summary: None,
@@ -321,9 +326,16 @@ impl App {
             }
             Err(e) => self.disks_error = Some(e),
         }
-        if let Some(sel) = &self.selected {
-            if !self.disks.iter().any(|d| &d.path == sel) {
+        // Le choix et la case « J'ai vérifié » tombent dès que le disque
+        // choisi n'est plus là, ou qu'un autre disque a pris son chemin.
+        if self.selected.is_some() {
+            let still_there = self
+                .selected_seen
+                .as_ref()
+                .is_some_and(|seen| self.disks.iter().any(|d| d.same_device(seen)));
+            if !still_there {
                 self.selected = None;
+                self.selected_seen = None;
                 self.confirmed = false;
             }
         }
@@ -336,7 +348,16 @@ impl App {
     }
 
     fn start_write(&mut self) {
+        // Liste relue à l'instant du clic : si le disque choisi a été
+        // retiré ou remplacé depuis le dernier rafraîchissement, le choix
+        // tombe et rien n'est écrit.
+        self.refresh_disks(true);
         let (Some(src), Some(disk)) = (self.source.clone(), self.selected_disk().cloned()) else {
+            self.error = Some(
+                "Le disque choisi n'est plus là ou a été remplacé : choisissez-le de nouveau."
+                    .to_string(),
+            );
+            self.step = Step::Disk;
             return;
         };
         // Demande au processus d'écriture : SHA256SUMS signé (il en tire
@@ -912,6 +933,7 @@ impl App {
                     ui.add_enabled_ui(refusal.is_none(), |ui| {
                         if ui.radio(is_sel, "").clicked() {
                             self.selected = Some(d.path.clone());
+                            self.selected_seen = Some(d.clone());
                             self.confirmed = false;
                         }
                     });

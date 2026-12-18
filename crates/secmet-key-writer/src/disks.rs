@@ -28,6 +28,17 @@ pub struct Disk {
 }
 
 impl Disk {
+    /// Même disque physique que `seen` (relevé au moment du choix) : même
+    /// chemin, même numéro de série, même taille, même modèle. Un autre
+    /// disque qui prend le chemin d'une clé retirée (`/dev/sdb` réattribué)
+    /// n'est pas le disque que l'opérateur a choisi et vérifié.
+    pub fn same_device(&self, seen: &Disk) -> bool {
+        self.path == seen.path
+            && self.serial == seen.serial
+            && self.size == seen.size
+            && self.name == seen.name
+    }
+
     /// Raison pour laquelle le disque ne peut pas recevoir l'image, sinon
     /// `None`.
     pub fn refusal(&self, needed: u64) -> Option<String> {
@@ -115,6 +126,30 @@ mod tests {
             transport: Some("usb".into()),
             mounted: vec![],
         }
+    }
+
+    #[test]
+    fn another_disk_under_the_same_path_is_not_the_chosen_one() {
+        let mut key = usb(16_000_000_000);
+        key.serial = Some("KEY-1".into());
+        // Rafraîchissement : la même clé, montée entre-temps.
+        let mut again = key.clone();
+        again.mounted = vec!["/run/media/x".into()];
+        assert!(again.same_device(&key));
+        // La clé est retirée, un disque dur USB prend /dev/sdb.
+        let mut other = key.clone();
+        other.serial = Some("HDD-9".into());
+        other.size = 1_000_000_000_000;
+        other.name = "WD Elements".into();
+        assert!(!other.same_device(&key));
+        // Même modèle et même taille, autre exemplaire.
+        let mut twin = key.clone();
+        twin.serial = Some("KEY-2".into());
+        assert!(!twin.same_device(&key));
+        // La même clé rebranchée sur un autre chemin : à choisir de nouveau.
+        let mut moved = key.clone();
+        moved.path = "/dev/sdc".into();
+        assert!(!moved.same_device(&key));
     }
 
     #[test]

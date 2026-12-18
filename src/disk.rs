@@ -261,7 +261,7 @@ impl Disk {
             && !has(helper_client::NOTE_HIDDEN_AREA_DCO)
     }
 
-    /// Le disque a refusé la mesure de ses zones cachées (HPA/DCO).
+    /// Le disque a refusé la mesure de ses zones cachées (HPA/DCO/AMA).
     pub fn hidden_area_unchecked(&self) -> bool {
         self.verdict
             .as_ref()
@@ -384,12 +384,12 @@ impl Disk {
                     .any(|n| n == helper_client::NOTE_HIDDEN_AREA)
                 {
                     text.push_str(&tr(
-                        " — zone cachée (HPA/DCO) hors d'atteinte : effacement non certifiable",
+                        " — zone cachée (HPA/DCO/AMA) hors d'atteinte : effacement non certifiable",
                     ));
                 }
                 if self.hidden_area_unchecked() {
                     text.push_str(&tr(
-                        " — zones cachées (HPA/DCO) non contrôlées : le disque refuse leur mesure",
+                        " — zones cachées (HPA/DCO/AMA) non contrôlées : le disque refuse leur mesure",
                     ));
                 }
                 if !plan.recommend_destroy.is_empty() {

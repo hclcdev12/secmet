@@ -22,7 +22,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use secmet_attest::sign::{self, SignedAttestation};
-use secmet_attest::{export, manifest, qr};
+use secmet_attest::{export, manifest, printable as safe, qr};
 
 const USAGE: &str = "usage: secmet-verify <certificat.json> | --qr <texte> | --qr-stdin | --manifest <lot-manifest.json> \
                      [--trust <clé ou key_id hex>]... [--allow-untrusted]";
@@ -37,17 +37,36 @@ fn default_trusted_keys() -> Vec<String> {
     secmet_attest::sign::default_trusted_keys()
 }
 
+/// Statut de la clé et de la signature, toujours affichés **avant** les
+/// champs du document : ceux-ci viennent du signataire, et un faux ne doit
+/// pas pouvoir se faire passer pour ces deux lignes.
+fn status_lines(key_id: &str, trusted: bool) {
+    println!("signature    : VALIDE");
+    println!(
+        "clé          : {} ({})",
+        safe(key_id),
+        if trusted {
+            "de confiance"
+        } else {
+            "NON LISTÉE"
+        }
+    );
+}
+
 fn describe(signed: &SignedAttestation, trusted: bool) {
     let a = &signed.payload;
-    println!("certificat   : {}", a.certificate_id);
+    status_lines(&signed.key_id, trusted);
+    println!("certificat   : {}", safe(&a.certificate_id));
     println!(
         "disque       : {} S/N {} ({})",
-        a.disk.model, a.disk.serial, a.disk.media
+        safe(&a.disk.model),
+        safe(&a.disk.serial),
+        safe(&a.disk.media)
     );
     println!(
         "méthode      : {} [{}] → {} ({:?})",
-        a.erasure.method_label,
-        a.erasure.method_code,
+        safe(&a.erasure.method_label),
+        safe(&a.erasure.method_code),
         a.erasure.nist_level.label(),
         a.erasure.outcome
     );
@@ -56,7 +75,12 @@ fn describe(signed: &SignedAttestation, trusted: bool) {
             .erasure
             .disposition_reasons
             .iter()
-            .map(|c| secmet_attest::lang::reason_label(c, secmet_attest::lang::Lang::Fr))
+            .map(|c| {
+                safe(&secmet_attest::lang::reason_label(
+                    c,
+                    secmet_attest::lang::Lang::Fr,
+                ))
+            })
             .collect();
         println!(
             "sort         : {}{}",
@@ -68,17 +92,11 @@ fn describe(signed: &SignedAttestation, trusted: bool) {
             }
         );
     }
-    println!("opérateur    : {} · {}", a.operator, a.issued_at);
     println!(
-        "clé          : {} ({})",
-        signed.key_id,
-        if trusted {
-            "de confiance"
-        } else {
-            "non listée"
-        }
+        "opérateur    : {} · {}",
+        safe(&a.operator),
+        safe(&a.issued_at)
     );
-    println!("signature    : VALIDE");
 }
 
 fn main() {
@@ -167,7 +185,7 @@ fn run() -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("signature    : INVALIDE — {e}");
+            eprintln!("signature    : INVALIDE — {}", safe(&e.to_string()));
             1
         }
     }
@@ -187,14 +205,18 @@ fn verify_manifest_file(path: &PathBuf, trusted: &[String], allow_untrusted: boo
     let signed: manifest::SignedManifest = match serde_json::from_str(&text) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("{} : manifeste illisible ({e})", path.display());
+            eprintln!(
+                "{} : manifeste illisible ({})",
+                path.display(),
+                safe(&e.to_string())
+            );
             return 1;
         }
     };
     let verified = match manifest::verify_manifest(&signed, trusted) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("manifeste : {e}");
+            eprintln!("manifeste : {}", safe(&e.to_string()));
             println!("signature    : INVALIDE");
             return 1;
         }
@@ -223,28 +245,21 @@ fn verify_manifest_file(path: &PathBuf, trusted: &[String], allow_untrusted: boo
         }
     }
     let p = &signed.payload;
+    status_lines(&verified.key_id, verified.trusted);
     println!(
         "lot          : {} · {} · {}",
-        p.lot_id, p.operator, p.closed_at
+        safe(&p.lot_id),
+        safe(&p.operator),
+        safe(&p.closed_at)
     );
     println!(
         "certificats  : {} listés, {} machine(s)",
         p.certificates.len(),
         p.machines
     );
-    println!(
-        "clé          : {} ({})",
-        verified.key_id,
-        if verified.trusted {
-            "de confiance"
-        } else {
-            "non listée"
-        }
-    );
-    println!("signature    : VALIDE");
     let problems = manifest::reconcile(p, &present).unwrap_or_default();
     for problem in &problems {
-        println!("écart        : {problem}");
+        println!("écart        : {}", safe(problem));
     }
     if problems.is_empty() {
         println!(

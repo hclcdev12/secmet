@@ -405,13 +405,19 @@ fn inspect_ata(
                 .collect(),
         });
     }
-    // Zones cachées : capacité native (HPA) et d'usine (DCO). Une lecture
-    // refusée (pont USB, DCO gelé par le BIOS) laisse la valeur inconnue :
-    // aucune zone n'est supposée, mais le certificat porte la réserve
-    // « zones cachées non contrôlées ».
-    let native_sectors = identify
-        .hpa_supported
-        .then(|| ata.native_max_sectors(identify.lba48).ok());
+    // Zones cachées : capacité native (HPA, ou Accessible Max Address sur
+    // les disques ACS-3 qui n'ont plus de HPA) et d'usine (DCO). Une
+    // lecture refusée (pont USB, DCO gelé par le BIOS) laisse la valeur
+    // inconnue : aucune zone n'est supposée, mais le certificat porte la
+    // réserve « zones cachées non contrôlées ».
+    let accessible_max = identify.amac_supported;
+    let native_sectors = if accessible_max {
+        Some(ata.accessible_native_max_sectors().ok())
+    } else {
+        identify
+            .hpa_supported
+            .then(|| ata.native_max_sectors(identify.lba48).ok())
+    };
     let factory_sectors = identify
         .dco_supported
         .then(|| ata.dco_identify().ok().map(|d| d.factory_sectors));
@@ -421,6 +427,7 @@ fn inspect_ata(
         factory_sectors: factory_sectors.flatten(),
         probe_refused: matches!(native_sectors, Some(None))
             || matches!(factory_sectors, Some(None)),
+        accessible_max,
     };
     caps.ata = Some(from_device::ata_caps(&identify, sanitize, hidden));
     caps.health = from_device::ata_health(smart_status, smart_attributes);

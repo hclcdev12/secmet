@@ -62,6 +62,12 @@ pub const CMD_SECURITY_DISABLE_PASSWORD: u8 = 0xf6;
 pub const CMD_READ_NATIVE_MAX_EXT: u8 = 0x27;
 /// READ NATIVE MAX ADDRESS (28 bits).
 pub const CMD_READ_NATIVE_MAX: u8 = 0xf8;
+/// Accessible Max Address Configuration (ACS-3 §7.x) : la sous-commande
+/// est dans Features.
+pub const CMD_ACCESSIBLE_MAX_ADDRESS: u8 = 0x78;
+/// GET NATIVE MAX ADDRESS EXT. Les sous-commandes 0001h (SET ACCESSIBLE
+/// MAX ADDRESS EXT) et 0002h (FREEZE) ne sont jamais envoyées par SecMet.
+const AMAC_GET_NATIVE_MAX: u16 = 0x0000;
 /// DEVICE CONFIGURATION OVERLAY.
 pub const CMD_DEVICE_CONFIGURATION: u8 = 0xb1;
 /// Feature DEVICE CONFIGURATION IDENTIFY.
@@ -651,6 +657,21 @@ pub fn read_native_max(lba48: bool) -> AtaCommand {
     }
 }
 
+/// GET NATIVE MAX ADDRESS EXT (Accessible Max Address Configuration) :
+/// la dernière LBA native revient dans les registres. Lecture seule.
+pub fn get_native_max_address_ext() -> AtaCommand {
+    AtaCommand {
+        command: CMD_ACCESSIBLE_MAX_ADDRESS,
+        features: AMAC_GET_NATIVE_MAX,
+        count: 0,
+        lba: 0,
+        device: 0x40,
+        extend: true,
+        transfer: Transfer::None,
+        timeout_ms: SHORT_TIMEOUT_MS,
+    }
+}
+
 /// DEVICE CONFIGURATION IDENTIFY : un secteur en entrée.
 pub fn dco_identify() -> AtaCommand {
     AtaCommand {
@@ -887,6 +908,17 @@ impl<'a> AtaDevice<'a> {
         Ok(lba + 1)
     }
 
+    /// Capacité native en secteurs d'un disque à Accessible Max Address
+    /// Configuration (GET NATIVE MAX ADDRESS EXT + 1) : au-delà de la
+    /// capacité d'IDENTIFY, la capacité accessible a été réduite.
+    pub fn accessible_native_max_sectors(&self) -> Result<u64> {
+        let completion = self.run(&get_native_max_address_ext(), None)?;
+        let registers = completion.registers.ok_or(DeviceError::Unsupported(
+            "GET NATIVE MAX ADDRESS EXT sans registres (SATL muet)",
+        ))?;
+        Ok(registers.lba + 1)
+    }
+
     /// DEVICE CONFIGURATION IDENTIFY, décodé.
     pub fn dco_identify(&self) -> Result<hidden::DcoIdentify> {
         let completion = self.run(&dco_identify(), None)?;
@@ -1087,6 +1119,11 @@ mod tests {
             (dco.command, dco.features, dco.transfer),
             (0xb1, 0xc2, super::Transfer::In(1))
         );
+        // Accessible Max Address : seule la lecture (Features 0000h) existe.
+        let amac = super::get_native_max_address_ext();
+        assert_eq!((amac.command, amac.features), (0x78, 0x0000));
+        assert!(amac.extend && amac.transfer == super::Transfer::None);
+        assert_eq!(super::cdb16(&amac)[2], 0x20, "CK_COND");
     }
 
     #[test]

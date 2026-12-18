@@ -977,7 +977,7 @@ pub fn run_plan(
         report.outcome = Outcome::Failed;
         report.achieved_level = None;
         sink.emit(Event::Log {
-            message: "zone cachée du disque (HPA ou DCO) hors d'atteinte : partie visible \
+            message: "zone cachée du disque (HPA, DCO ou AMA) hors d'atteinte : partie visible \
                       effacée, effacement non certifié"
                 .to_string(),
         });
@@ -1462,6 +1462,7 @@ mod tests {
                 native_sectors: Some(BLOCKS),
                 factory_sectors: Some(BLOCKS + 2048),
                 probe_refused: false,
+                accessible_max: false,
             };
         }
         let mut plan = plan_for(&target, Preferences::default());
@@ -1490,6 +1491,7 @@ mod tests {
                 native_sectors: Some(BLOCKS + 2048),
                 factory_sectors: Some(BLOCKS + 2048),
                 probe_refused: false,
+                accessible_max: false,
             };
         }
         let mut plan = plan_for(&target, Preferences::default());

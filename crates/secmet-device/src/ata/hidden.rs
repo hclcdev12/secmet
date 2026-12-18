@@ -1,5 +1,7 @@
-//! Zones cachées d'un disque ATA : Host Protected Area (HPA, ACS-3
-//! §4.11) et Device Configuration Overlay (DCO, ACS-3 §4.8).
+//! Zones cachées d'un disque ATA : Host Protected Area (HPA, ACS-2),
+//! Device Configuration Overlay (DCO, ACS-2) et, sur les disques récents
+//! qui n'ont plus ni l'un ni l'autre, Accessible Max Address (ACS-3 §4.5,
+//! capacité native lue par GET NATIVE MAX ADDRESS EXT).
 //!
 //! Un HPA réduit l'adresse maximale vue par l'hôte (SET MAX ADDRESS) ; la
 //! capacité native se lit par READ NATIVE MAX ADDRESS. Un DCO réduit en

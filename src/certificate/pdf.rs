@@ -364,7 +364,7 @@ pub(crate) fn attestation_from_record(
     }
     if rec.hidden_area_unchecked {
         caveats.push(caveat(
-            "zones cachées du disque (HPA/DCO) non contrôlées : le disque a refusé leur mesure",
+            "zones cachées du disque (HPA/DCO/AMA) non contrôlées : le disque a refusé leur mesure",
         ));
     }
     // Horloge du poste (clé USB, annexe M §M.7) : réserve selon le statut.
@@ -515,7 +515,7 @@ mod tests {
             "horloge du poste douteuse (antérieure à une référence connue), conservée sur \
              confirmation de l'opérateur",
             "date et heure saisies par l'opérateur : horloge du poste non fiable",
-            "zones cachées du disque (HPA/DCO) non contrôlées : le disque a refusé leur mesure",
+            "zones cachées du disque (HPA/DCO/AMA) non contrôlées : le disque a refusé leur mesure",
             CAVEAT_ALTERED,
             CAVEAT_UNSIGNED,
             CAVEAT_UNCHECKED,

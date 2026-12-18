@@ -593,9 +593,9 @@ pub fn reason_label(code: &str, lang: Lang) -> String {
             "vom Bediener behebbare Blockierung",
         ),
         "HiddenAreaNotErased" => (
-            "zone cachée du disque (HPA/DCO) non effacée : des données peuvent y subsister",
-            "hidden disk area (HPA/DCO) not erased: data may remain there",
-            "verborgener Datenträgerbereich (HPA/DCO) nicht gelöscht: Daten können dort verbleiben",
+            "zone cachée du disque (HPA/DCO/AMA) non effacée : des données peuvent y subsister",
+            "hidden disk area (HPA/DCO/AMA) not erased: data may remain there",
+            "verborgener Datenträgerbereich (HPA/DCO/AMA) nicht gelöscht: Daten können dort verbleiben",
         ),
         "Protected" => (
             "cible protégée (système, montée, swap, volume)",

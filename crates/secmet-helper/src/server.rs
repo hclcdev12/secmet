@@ -571,6 +571,13 @@ impl Server {
                     .into(),
             ));
         }
+        if hidden.ama_sectors() > 0 {
+            return Err(HelperError::Refused(
+                "capacité réduite par Accessible Max Address : SecMet ne la rétablit pas, le \
+                 disque ne peut pas être certifié"
+                    .into(),
+            ));
+        }
         if hidden.hpa_sectors() == 0 {
             return Err(HelperError::Refused(
                 "aucune zone cachée (HPA) sur ce disque".into(),
@@ -987,6 +994,7 @@ fn disk_view(scan: &Scan) -> Value {
             "enhanced_erase_minutes": a.enhanced_erase_minutes,
             "hpa_sectors": a.hidden.hpa_sectors(),
             "dco_sectors": a.hidden.dco_sectors(),
+            "ama_sectors": a.hidden.ama_sectors(),
         })),
         "nvme": caps.nvme.map(|n| json!({
             "sanitize_block_erase": n.sanitize_block_erase,

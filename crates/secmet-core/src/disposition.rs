@@ -452,6 +452,7 @@ mod tests {
             native_sectors: Some(native),
             factory_sectors: Some(factory),
             probe_refused: false,
+            accessible_max: false,
         };
         target.ata = Some(ata);
         target
